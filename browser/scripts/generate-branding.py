@@ -154,7 +154,7 @@ def _square_image(size: int):
 def _viewbox() -> tuple[float, float]:
     import re
 
-    match = re.search(r'viewBox="0 0 ([\d.]+) ([\d.]+)"', SOURCE_SVG.read_text())
+    match = re.search(r'viewBox="-?[\d.]+ -?[\d.]+ ([\d.]+) ([\d.]+)"', SOURCE_SVG.read_text())
     if not match:
         raise SystemExit(f"ERROR: no parsable viewBox in {SOURCE_SVG}")
     return float(match.group(1)), float(match.group(2))
@@ -177,22 +177,23 @@ def _square_svg(extent: int) -> bytes:
             "Set FLAT_FILL in generate-branding.py to the logo's fill."
         )
 
-    # Every layer: the silhouette and the camo paths over it.
-    body = re.findall(r"<path\b.*?/>", source, re.S)
-    if not body:
-        raise SystemExit(f"ERROR: no <path> in {SOURCE_SVG}")
+    # The mark nested whole, with its own viewBox: its defs (clip paths,
+    # gradients) and a viewBox that does not start at 0 0 both survive.
+    match = re.search(r"<svg\b[^>]*?(viewBox=\"[^\"]*\")[^>]*>(.*)</svg>", source, re.S)
+    if not match:
+        raise SystemExit(f"ERROR: no <svg> element in {SOURCE_SVG}")
+    viewbox, body = match.groups()
 
     box = extent * (1 - 2 * MARGIN)
     scale = min(box / src_w, box / src_h)
-    dx = (extent - src_w * scale) / 2
-    dy = (extent - src_h * scale) / 2
+    width, height = src_w * scale, src_h * scale
 
     return (
         '<svg xmlns="http://www.w3.org/2000/svg" '
         f'width="{extent}" height="{extent}" viewBox="0 0 {extent} {extent}">\n'
-        f'  <g transform="translate({dx:.4f} {dy:.4f}) scale({scale:.6f})">\n'
-        + "".join(f"    {path}\n" for path in body)
-        + "  </g>\n</svg>\n"
+        f'  <svg x="{(extent - width) / 2:.4f}" y="{(extent - height) / 2:.4f}" '
+        f'width="{width:.4f}" height="{height:.4f}" {viewbox}>{body}</svg>\n'
+        "</svg>\n"
     ).encode()
 
 
