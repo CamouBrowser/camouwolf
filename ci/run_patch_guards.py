@@ -52,7 +52,9 @@ def mirror() -> Path:
 
 
 def series_complete() -> Result:
-    """`series` and the patches on disk name the same set."""
+    """`series` and the patches on disk name the same set, and
+    patched-files.txt, which the mirror is fetched from, has every file they
+    touch."""
     listed = [
         line.strip() for line in (PATCHES / "series").read_text(encoding="utf-8").splitlines()
         if line.strip() and not line.lstrip().startswith("#")
@@ -61,6 +63,17 @@ def series_complete() -> Result:
     problems = [f"in series, not on disk: {n}" for n in listed if n not in on_disk]
     problems += [f"on disk, not in series: {n}" for n in on_disk if n not in listed]
     problems += [f"listed twice: {n}" for n in sorted({n for n in listed if listed.count(n) > 1})]
+    fetched = {
+        line.strip() for line in (BROWSER_ROOT / "scripts" / "patched-files.txt").read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.startswith("#")
+    }
+    # A file a patch creates (its old side /dev/null) has no upstream copy.
+    touched = {
+        diff.split(maxsplit=1)[0][2:] for patch in PATCHES.glob("*.patch")
+        for diff in ("\n" + patch.read_text(encoding="utf-8")).split("\ndiff --git ")[1:]
+        if "\n--- /dev/null\n" not in diff.split("\n@@", 1)[0]
+    }
+    problems += [f"patched, not in patched-files.txt: {f}" for f in sorted(touched - fetched)]
     out = f"{len(listed)} patches in series, {len(on_disk)} on disk"
     return Result(1 if problems else 0, out, "\n".join(problems))
 
