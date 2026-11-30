@@ -435,12 +435,48 @@ const buildTester = (() => {
     return out;
   }
 
+  // The GLSL built-in constants that restate a getParameter() limit, which a
+  // shader compiles against: an array sized -1 unless the two agree fails to compile.
+  function shaderConstantMismatches(gl, essl3) {
+    const constants = [
+      ["gl_MaxVertexAttribs", gl.MAX_VERTEX_ATTRIBS, 1, true],
+      ["gl_MaxVertexUniformVectors", gl.MAX_VERTEX_UNIFORM_VECTORS, 1, true],
+      ["gl_MaxVaryingVectors", gl.MAX_VARYING_VECTORS, 1, !essl3],
+      ["gl_MaxVertexTextureImageUnits", gl.MAX_VERTEX_TEXTURE_IMAGE_UNITS, 1, true],
+      ["gl_MaxCombinedTextureImageUnits", gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS, 1, true],
+      ["gl_MaxTextureImageUnits", gl.MAX_TEXTURE_IMAGE_UNITS, 1, true],
+      ["gl_MaxFragmentUniformVectors", gl.MAX_FRAGMENT_UNIFORM_VECTORS, 1, true],
+      ["gl_MaxDrawBuffers", 0x8824, 1, essl3],
+      ["gl_MaxVertexOutputVectors", 0x9122, 4, essl3],
+      ["gl_MaxFragmentInputVectors", 0x9125, 4, essl3],
+      ["gl_MinProgramTexelOffset", 0x8904, 1, essl3],
+      ["gl_MaxProgramTexelOffset", 0x8905, 1, essl3],
+    ];
+    const bad = [];
+    for (const [name, pname, divisor, present] of constants) {
+      if (!present) continue;
+      // ANGLE divides the *_COMPONENTS limits by four in integers.
+      const value = Math.trunc(gl.getParameter(pname) / divisor);
+      const shader = gl.createShader(gl.VERTEX_SHADER);
+      gl.shaderSource(shader, `${essl3 ? "#version 300 es\n" : ""}void main() {
+        float agree[(${name} == ${value}) ? 1 : -1];
+        agree[0] = 0.0;
+        gl_Position = vec4(agree[0]);
+      }`);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) bad.push(`${name} is not ${value}`);
+      gl.deleteShader(shader);
+    }
+    return bad;
+  }
+
   // What needs the claimed values to know what to ask: WebGL parameters by
   // pname, font families by name, system colours by keyword.
   function probe(request) {
-    const out = { webglParameters: {}, webgl2Parameters: {}, fonts: {}, systemColors: {} };
+    const out = { webglParameters: {}, webgl2Parameters: {}, fonts: {}, systemColors: {}, shaderConstants: {} };
     for (const [type, key] of [["webgl", "webglParameters"], ["webgl2", "webgl2Parameters"]]) {
       const gl = document.createElement("canvas").getContext(type);
+      out.shaderConstants[type] = gl ? shaderConstantMismatches(gl, type === "webgl2") : ["no context"];
       for (const pname of request[key] || []) {
         try {
           const value = gl ? gl.getParameter(Number(pname)) : null;

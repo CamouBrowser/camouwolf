@@ -194,6 +194,15 @@ WebGL2-only names itself and never reaches the base class for them. Values:
 number, bool, string, `null` (a configured null), or a list of 2–4 numbers,
 which becomes the `Float32Array`/`Int32Array` upstream returns for that name.
 
+A shader reads the same limits from GLSL's built-in constants
+(`gl_MaxVertexUniformVectors` and the rest), which the GPU process's compiler
+fills from the host's GPU. That process is shared by contexts claiming
+different GPUs, so `shaderSource()` substitutes the claimed value for each
+built-in a configured limit restates before the source leaves the renderer;
+`getShaderSource()` still returns the page's text. The compiler folds those
+constants to literals anyway. It still enforces the host's limit when it packs
+uniforms: a claimed limit below the host's is not a compile error.
+
 **`webGl:supportedExtensions` / `webGl2:supportedExtensions`** — a list of
 names, enforced in `ExtensionSupportedAndAllowed()`, the one predicate both
 `getSupportedExtensions()` and `getExtension()` ask, so the two cannot

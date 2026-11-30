@@ -354,6 +354,9 @@ def compare(claimed: Dict[str, Any], served: Optional[List[str]], os_name: str, 
         bad = [f"{p}: claimed {v}, saw {probe[probed].get(str(p))}" for p, v in wanted.items()
                if probe[probed].get(str(p)) != v and not (kind == "webgl2" and key not in claimed and probe[probed].get(str(p)) is None)]
         c[f"{kind}Parameters"] = check(not bad, "; ".join(bad)) if wanted else check(False, f"the launcher claimed no {key}")
+    for kind in ("webgl", "webgl2"):
+        bad = probe["shaderConstants"].get(kind)
+        c[f"{kind}ShaderConstantsMatchParameters"] = check(bad == [], f"{bad}")
     for kind, prefix in (("webgl", "webGl"), ("webgl2", "webGl2")):
         info = got["webgl"].get(kind) or {}
         if f"{prefix}:supportedExtensions" in claimed:
