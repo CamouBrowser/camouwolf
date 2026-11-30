@@ -1303,10 +1303,12 @@ def draw_identity(
         for key, value in geo_config.items():
             if key.startswith('locale:'):
                 locale_config[key] = value
-            elif key == 'timezone':
-                config.setdefault(key, value)
             else:
-                config[key] = value
+                # The caller's keys win over drawn ones (this function's own contract, see the
+                # docstring): a caller who pinned geolocation:latitude/longitude/accuracy to keep a
+                # relaunch's spoofed device at one place was silently overridden by geoip here, while
+                # `timezone` already respected it a few lines above this fix.
+                config.setdefault(key, value)
         # Without a proxy, a site that has an IPv6 address sees this host's,
         # not the IPv4 address the identity was drawn from. Keep IPv6 only when
         # it places the host where the identity does.

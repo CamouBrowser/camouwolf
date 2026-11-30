@@ -381,6 +381,24 @@ def test_geoip_places_the_browser_at_the_ip(options, places):
     assert utils.launch_geolocation(launch) == {'latitude': 52.5, 'longitude': 13.4}
 
 
+def test_a_callers_pinned_geolocation_wins_over_geoip(options, places):
+    # draw_identity()'s own contract: "config holds the caller's keys, which win over drawn
+    # ones." timezone already respected this; geolocation:* did not until this fix (a caller
+    # who pins geolocation across relaunches, e.g. to jitter it once per identity rather than
+    # take geoip's exact point every time, was silently overridden here). Manually setting
+    # geolocation: always warns (warn_manual_config, unconditionally - not about this fix).
+    with pytest.warns(LeakWarning, match='geolocation'):
+        config = config_of(options(
+            os='linux', geoip='203.0.113.5',
+            config={'geolocation:latitude': 1.5, 'geolocation:longitude': 2.5, 'geolocation:accuracy': 10},
+        ))
+    assert config['geolocation:latitude'] == 1.5
+    assert config['geolocation:longitude'] == 2.5
+    assert config['geolocation:accuracy'] == 10
+    # geoip's timezone and locale are still drawn as usual; only the place itself was pinned.
+    assert config['timezone'] == 'Europe/Berlin'
+
+
 def test_a_host_without_ipv6_is_an_ipv4_only_network(options, places):
     assert config_of(options(os='linux', geoip='203.0.113.5'))['network:ipv4Only'] is True
 

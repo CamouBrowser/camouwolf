@@ -2037,8 +2037,10 @@ export async function drawIdentity(
 		const geoConfig = (await utilsDeps.getGeolocation(ip, geoip_db)).asConfig();
 		for (const [key, value] of Object.entries(geoConfig)) {
 			if (key.startsWith("locale:")) localeConfig[key] = value;
-			else if (key === "timezone") setDefault(config, key, value);
-			else config[key] = value;
+			// The caller's keys win over drawn ones (this function's own contract): a caller who
+			// pinned geolocation:latitude/longitude/accuracy was silently overridden here, while
+			// `timezone` already respected it (setDefault) a few lines above this fix.
+			else setDefault(config, key, value);
 		}
 		// Without a proxy, a site that has an IPv6 address sees this host's,
 		// not the IPv4 address the identity was drawn from. Keep IPv6 only when
