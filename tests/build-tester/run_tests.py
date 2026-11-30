@@ -30,7 +30,9 @@ display this needs and turns the JSON into a gate result.
 from __future__ import annotations
 
 import argparse
+import copy
 import datetime as dt
+import importlib
 import http.server
 import json
 import re
@@ -673,11 +675,19 @@ def check_page(page: Any, server: Server, claimed: Dict[str, Any], served: Optio
     return results, identity
 
 
-def new_context(browser: Any, variant: Dict[str, Any]) -> tuple:
+def new_context(browser: Any, variant: Dict[str, Any], memory: float) -> tuple:
     """A context NewContext draws its own identity for, with that identity and
-    its language list, as the browser was handed them."""
+    its language list, as the browser was handed them. Its draws carry
+    `memory`, so an identity copied from the launch shows."""
     launcher = import_launcher()
     sync_api = launcher.sync_api
+    utils = importlib.import_module(f"{launcher.__name__}.utils")
+    generate = utils.generate_fingerprint
+
+    def drawn(*args: Any, **kwargs: Any) -> Dict[str, Any]:
+        fingerprint = copy.deepcopy(generate(*args, **kwargs))
+        fingerprint["navigator"]["deviceMemory"] = memory
+        return fingerprint
     handed: List[tuple] = []
     params = sync_api.set_context_identity_params
 
@@ -685,11 +695,11 @@ def new_context(browser: Any, variant: Dict[str, Any]) -> tuple:
         handed.append((identity, languages))
         return params(context_id, identity, languages)
 
-    sync_api.set_context_identity_params = record
+    sync_api.set_context_identity_params, utils.generate_fingerprint = record, drawn
     try:
         context = launcher.NewContext(browser, i_know_what_im_doing=True, **json.loads(json.dumps(variant)))
     finally:
-        sync_api.set_context_identity_params = params
+        sync_api.set_context_identity_params, utils.generate_fingerprint = params, generate
     (identity, languages), = handed
     return context, identity, languages
 
@@ -719,20 +729,21 @@ def run_profile(playwright: Any, binary: Path, server: Server, os_name: str, ind
     browser = None
     try:
         browser = import_launcher().NewBrowser(playwright, from_options=options)
-        context, identity, languages = new_context(browser, context_variant)
+        memory = 4 if claimed.get("navigator.deviceMemory") == 8 else 8
+        context, identity, languages = new_context(browser, context_variant, memory)
         launched, profile["identity"] = check_page(browser.new_page(no_viewport=True), server, claimed,
                                                    served_languages(options), os_name)
         own, profile["context_identity"] = check_page(context.new_page(), server, identity, languages, os_name)
         profile["results"] = {"Launch": {"launched": check(True)}, **launched}
         for category, checks in own.items():
             profile["results"].setdefault(category, {}).update({f"context:{n}": c for n, c in checks.items()})
-        # Two draws of a whole machine never land on one GPU, font list and
-        # voice list together.
-        place = ("timezone", "locale:", "geolocation:", "webrtc:")
-        drawn = {k for k in {*identity, *claimed} if not k.startswith(place) and identity.get(k) != claimed.get(k)}
+        # The context's identity is its own draw (the context:* checks hold its
+        # page to it). Two draws need not differ: pinned to one screen, core
+        # count and unfarbled GPU, fpgen may have one machine to draw.
         profile["results"]["Launch"]["contextIsAnotherMachine"] = check(
-            bool(drawn) and profile["identity"] != profile["context_identity"],
-            f"{len(drawn)} keys differ; launch page {profile['identity']}, context page {profile['context_identity']}")
+            identity.get("navigator.deviceMemory") == memory,
+            f"context drew deviceMemory {memory}, its identity has {identity.get('navigator.deviceMemory')}, "
+            f"the launch's {claimed.get('navigator.deviceMemory')}")
     except Exception as exc:  # noqa: BLE001
         profile["results"].setdefault("Launch", {})["launched"] = check(False, f"{type(exc).__name__}: {str(exc)[:500]}")
     finally:
