@@ -203,11 +203,11 @@ rules:
   - id: no-readback-noise
     decision: >-
       Audio, WebGL readPixels and text metrics are what Chromium computes, and
-      so is canvas readback on the identity's own OS and GPU. Canvas readback
-      is farbled, as Brave farbles it (0047), only when the identity's canvas
-      is not the host's: another OS, or a GPU the host does not render on. The
-      launcher decides that (canvas_noise left unset); there is no seed, no
-      audio noise and no text-width rounding.
+      so is canvas readback on the identity's own OS, whatever GPU it claims.
+      Canvas readback is farbled, as Brave farbles it (0047), only when the
+      identity is on another OS than the host. The launcher decides that
+      (canvas_noise left unset); there is no seed, no audio noise and no
+      text-width rounding.
     why: >-
       Stock Chrome perturbs none of them, so noise is a tell: a page that draws
       the same thing twice, or in two APIs, and compares can see it, and a
@@ -217,7 +217,12 @@ rules:
       (docs/WINDOWS-DIVERGENCE.md 2.1, 2.8). Off the host's OS or GPU the
       unfarbled canvas is the host's hash under another machine's name, which
       is worse; Camoufox farbles exactly then, and Brave's per-site, per-launch
-      farbling is what a real browser ships, stable within a page.
+      farbling is what a real browser ships, stable within a page. On the
+      host's OS with a GPU fpgen never recorded (a server, a software
+      renderer) farbling was tried and measured: public client-side detectors
+      flag a farbled canvas in dozens of independent checks with no database,
+      while a hash that belongs to another GPU on the same OS needs a
+      server-side hash database to notice, so the host's OS stays unfarbled.
     forbidden:
       paths:
         - browser/patches/*.patch

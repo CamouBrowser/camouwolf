@@ -986,10 +986,10 @@ can be the canvas's own pixels, which would make later reads drift and the
 noise stack up, so `toDataURL` and `toBlob` farble a copy
 (`CamouwolfPerturbedCopy`, `ImageDataBuffer::ReplacePixels`).
 
-The launcher sets the key only when the identity's canvas is not the host's:
-another OS, or a GPU the host does not render on (`no-readback-noise` in
-`ci/tribal-rules.yml`). On the host's OS it claims the host's GPU where fpgen
-recorded it, so the canvas is the claimed machine's and stays unfarbled.
+The launcher sets the key only when the identity is on another OS than the
+host (`no-readback-noise` in `ci/tribal-rules.yml`). On the host's OS it claims
+the host's GPU where fpgen recorded it and leaves the canvas unfarbled either
+way: a farbled canvas is a tell a page finds without any database.
 
 ### 0048 — another CPU's arithmetic in Skia and Opus (`cpu:identity`)
 
