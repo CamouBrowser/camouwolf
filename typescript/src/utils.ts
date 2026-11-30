@@ -1693,6 +1693,15 @@ export function speaks(language: string): (value: unknown) => boolean {
 		pyStr(value[0]).split("-")[0].toLowerCase() === wanted;
 }
 
+/** Whether `err` is fpgen finding no recorded machine that fits the constraints. */
+function noRecordedMachine(err: unknown): boolean {
+	return (
+		err instanceof ValueError ||
+		err instanceof FpgenValueError ||
+		err instanceof RuntimeError
+	);
+}
+
 /**
  * Draw an fpgen Chrome fingerprint whose GPU the identity may claim.
  *
@@ -1744,12 +1753,7 @@ export async function drawFingerprint(
 		try {
 			return await drawFingerprint(hostOs, screen, window, host, language, cpu);
 		} catch (err) {
-			if (
-				err instanceof ValueError ||
-				err instanceof FpgenValueError ||
-				err instanceof RuntimeError
-			)
-				return fingerprint;
+			if (noRecordedMachine(err)) return fingerprint;
 			throw err;
 		}
 	}
@@ -2150,7 +2154,9 @@ export async function drawIdentity(
 
 	if (launch) {
 		// The window, and so the screen it sits on, is the browser's: a
-		// context's machine is drawn with the launch's screen.
+		// context's machine is drawn with the launch's screen where fpgen has
+		// one. A screen rescaled from a zoomed ratio (repairDevicePixelRatio)
+		// may be no record's, and any machine then stands under that geometry.
 		const width = launch["screen.width"];
 		const height = launch["screen.height"];
 		screen = new Screen({
@@ -2166,15 +2172,22 @@ export async function drawIdentity(
 		(fingerprint === undefined || fingerprint === null) &&
 		!("navigator.userAgent" in config)
 	) {
-		fingerprint = await drawFingerprint(
-			osOption,
-			screen ?? displayBound,
-			window,
-			webgl_config,
-			languages?.[0],
-			cpu,
-			hostCanvas,
-		);
+		const draw = (bound: Screen | null | undefined) =>
+			drawFingerprint(
+				osOption,
+				bound,
+				window,
+				webgl_config,
+				languages?.[0],
+				cpu,
+				hostCanvas,
+			);
+		try {
+			fingerprint = await draw(screen ?? displayBound);
+		} catch (err) {
+			if (!launch || !noRecordedMachine(err)) throw err;
+			fingerprint = await draw(null);
+		}
 	} else if (fingerprint !== undefined && fingerprint !== null) {
 		if (pyTruthy(webgl_config)) {
 			throw new ValueError(

@@ -662,6 +662,24 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 		expect(claimed).not.toHaveProperty("canvas:farblingToken");
 	});
 
+	it("draws a context on a launch screen no recorded machine has", async () => {
+		// A launch screen rescaled from a zoomed ratio is no record's.
+		const launch = await quietly(() => utils.launchOptions(base()));
+		const draw = utils.utilsDeps.generateFingerprint;
+		utils.utilsDeps.generateFingerprint = (options: any) => {
+			if (options.screen) throw new ValueError("impossible with constraint");
+			return draw(options);
+		};
+		const { identity } = await utils.contextIdentity(launch as any, {
+			locale: "en-US",
+		});
+		const launched = configOf(launch);
+		for (const [key, value] of Object.entries(launched)) {
+			if (key.startsWith("screen.") || key.startsWith("window."))
+				expect(identity[key]).toEqual(value);
+		}
+	});
+
 	it("draws an unfarbled browser's context when no machine has its GPU beside its screen", async () => {
 		const launch = await quietly(() => utils.launchOptions(base()));
 		const config = configOf(launch);

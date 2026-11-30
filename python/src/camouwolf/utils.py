@@ -8,7 +8,7 @@ import platform
 import re
 import secrets
 import subprocess  # nosec
-from functools import wraps
+from functools import partial, wraps
 from os import environ
 from os.path import abspath
 from pathlib import Path
@@ -1161,6 +1161,10 @@ def speaks(language: str) -> Callable[[Any], bool]:
     return condition
 
 
+# What fpgen raises when no recorded machine fits the constraints.
+NO_RECORDED_MACHINE = (ValueError, RuntimeError)
+
+
 def draw_fingerprint(
     os: Optional[ListOrString],
     screen: Optional[Screen],
@@ -1195,7 +1199,7 @@ def draw_fingerprint(
         # the screen, window or CPU; the first draw then stands, farbled.
         try:
             return draw_fingerprint(OS_NAMES[OS_NAME], screen, window, host, language, cpu)
-        except (ValueError, RuntimeError):
+        except NO_RECORDED_MACHINE:
             return fingerprint
     names = [os] if isinstance(os, str) else list(os or [])
     if webgl_config:
@@ -1370,17 +1374,25 @@ def draw_identity(
     # A caller who names the user agent themselves has pinned the identity.
     if launch is not None:
         # The window, and so the screen it sits on, is the browser's: a
-        # context's machine is drawn with the launch's screen.
+        # context's machine is drawn with the launch's screen where fpgen has
+        # one. A screen rescaled from a zoomed ratio (repair_device_pixel_ratio)
+        # may be no record's, and any machine then stands under that geometry.
         screen = Screen(
             min_width=launch.get('screen.width'), max_width=launch.get('screen.width'),
             min_height=launch.get('screen.height'), max_height=launch.get('screen.height'),
         )
         window = None
     if fingerprint is None and 'navigator.userAgent' not in config:
-        fingerprint = draw_fingerprint(
-            os, screen or display_bound, window, webgl_config, languages[0] if languages else None, cpu,
-            host_canvas,
+        draw = partial(
+            draw_fingerprint, os, window=window, webgl_config=webgl_config,
+            language=languages[0] if languages else None, cpu=cpu, host_canvas=host_canvas,
         )
+        try:
+            fingerprint = draw(screen or display_bound)
+        except NO_RECORDED_MACHINE:
+            if launch is None:
+                raise
+            fingerprint = draw(None)
     elif fingerprint is not None:
         if webgl_config:
             raise ValueError('webgl_config draws the fingerprint; it cannot be combined with `fingerprint`')

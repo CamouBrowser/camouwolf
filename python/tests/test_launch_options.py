@@ -258,6 +258,22 @@ def test_an_unfarbled_browsers_context_draws_when_no_machine_has_its_gpu_beside_
     assert 'canvas:farblingToken' not in identity
 
 
+def test_a_context_draws_on_a_launch_screen_no_recorded_machine_has(options, monkeypatch):
+    # A launch screen rescaled from a zoomed ratio is no record's.
+    launch = options(os='linux')
+    draw = utils.draw_fingerprint
+
+    def no_machine_with_that_screen(os, screen, *args, **kwargs):
+        if screen is not None:
+            raise ValueError('impossible with constraint')
+        return draw(os, screen, *args, **kwargs)
+
+    monkeypatch.setattr(utils, 'draw_fingerprint', no_machine_with_that_screen)
+    identity = utils.context_identity(launch, locale='en-US')[0]
+    launched = config_of(launch)
+    assert all(identity[k] == launched[k] for k in launched if k.startswith(('screen.', 'window.')))
+
+
 def test_the_old_noise_keys_are_gone(options):
     for key in ('canvas:seed', 'canvas:randomizeReadback', 'AudioContext:randomizeSamples'):
         with pytest.raises(UnknownProperty, match=key):
