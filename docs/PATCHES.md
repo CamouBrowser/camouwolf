@@ -125,6 +125,10 @@ launcher enforces `availHeight < height`: CreepJS computes
 `noTaskbar = (height === availHeight && width === availWidth)` as a
 Like-Headless flag, and that is exactly what stock headless reports.
 
+Stock's own answers come before a claim: a detached frame's `screen` reads 0
+(24 for the depths), and `isExtended` stays false where the
+`window-management` permissions policy blocks it.
+
 ### 0005 — languages
 
 `navigator_language.cc`. Installed *before* the CDP accept-language probe and

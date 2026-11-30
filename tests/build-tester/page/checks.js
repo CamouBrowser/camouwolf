@@ -280,6 +280,18 @@ const buildTester = (() => {
         .map((key) => `${key}: top ${JSON.stringify(top[key])}, iframe ${JSON.stringify(frame[key])}`);
       return ok(bad.length === 0, bad.join("; "));
     });
+    lies.detachedScreenIsStock = attempt(() => {
+      // A detached frame's Screen has no window: stock reads 0 (24 for the depths, false for isExtended).
+      const holder = document.createElement("iframe");
+      document.body.appendChild(holder);
+      const detached = holder.contentWindow.screen;
+      holder.remove();
+      const want = { width: 0, height: 0, availWidth: 0, availHeight: 0, availLeft: 0, availTop: 0,
+                     colorDepth: 24, pixelDepth: 24, isExtended: false };
+      const bad = Object.keys(want).filter((key) => detached[key] !== want[key])
+        .map((key) => `${key}: ${JSON.stringify(detached[key])}`);
+      return ok(bad.length === 0, bad.join("; "));
+    });
 
     // ---- JS Engine: a Chrome identity on a Blink/V8 engine ----------------
     const engine = checks["JS Engine"] = {};
