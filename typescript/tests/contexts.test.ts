@@ -329,8 +329,21 @@ describe.skipIf(!MODEL.ok)("NewContext", () => {
 	it("draws a machine of its own on the browser's screen", async () => {
 		const browser = await berlin();
 		const launch = utils.launchConfig(utils.launchOptionsOf(browser));
-		await NewContext(browser as any);
-		await NewContext(browser as any);
+		// Each context's draws carry its own memory, so an identity copied from
+		// the launch or another context shows. Comparing two draws would not:
+		// pinned to the browser's screen, cores and GPU, fpgen may have one
+		// machine to draw.
+		const generate = utils.utilsDeps.generateFingerprint;
+		const memory: number[] = [];
+		utils.utilsDeps.generateFingerprint = ((options: any) => {
+			const fingerprint = structuredClone(generate(options));
+			fingerprint.navigator.deviceMemory = memory.at(-1);
+			return fingerprint;
+		}) as any;
+		for (const each of [4, 8]) {
+			memory.push(each);
+			await NewContext(browser as any);
+		}
 
 		const [first, second] = browser.identities;
 		expect([first.browserContextId, second.browserContextId]).toEqual([
@@ -338,9 +351,7 @@ describe.skipIf(!MODEL.ok)("NewContext", () => {
 			"ctx1",
 		]);
 		const identities = [identityOf(first), identityOf(second)];
-		// Two draws of a whole machine do not land on one GPU, one font list
-		// and one set of client hints.
-		expect(identities[0]).not.toEqual(identities[1]);
+		expect(identities.map((i) => i["navigator.deviceMemory"])).toEqual(memory);
 		for (const identity of identities) {
 			// One browser process has one window, screen and core count.
 			for (const [key, value] of Object.entries(launch)) {
