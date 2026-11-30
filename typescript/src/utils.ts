@@ -1983,7 +1983,7 @@ export interface LaunchOptions {
 	 * them. They travel in the config's environment variables, never on the
 	 * command line. */
 	proxy?: ProxyConfig;
-	/** Keep the HTTP disk cache. Off by default. */
+	/** Keep the HTTP cache. On by default: a page sees a missing cache in what it re-fetches. */
 	enable_cache?: boolean;
 	/** Arguments to pass to the browser. */
 	args?: string[];
@@ -2644,7 +2644,7 @@ export async function launchOptions({
 		LeakWarning.warn(loadWarnings().block_webgl, i_know_what_im_doing);
 		args.push("--disable-webgl", "--disable-webgl2");
 	}
-	if (!enable_cache) args.push("--disk-cache-size=1");
+	if (enable_cache === false) args.push("--disk-cache-size=1");
 
 	utilsDeps.addDefaultAddons(addons, exclude_addons);
 	if (addons.length) {
