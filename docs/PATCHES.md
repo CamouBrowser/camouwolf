@@ -73,7 +73,7 @@ processes reconstruct the same identity with no IPC and no mojo plumbing.
 ### 0002 — navigator identity
 
 `navigator.cc`, `navigator_id.cc`, `navigator_base.cc`, `navigator_concurrent_hardware.cc`,
-`navigator_device_memory.cc`.
+`approximated_device_memory.cc`.
 
 - **`navigator.webdriver` is hard-`false`.** Upstream returns `true` under either
   the `AutomationControlled` runtime feature (set by `--enable-automation`,
@@ -86,6 +86,9 @@ processes reconstruct the same identity with no IPC and no mojo plumbing.
   and `NavigatorConcurrentHardware` (worker) — because a Worker reporting the
   host's real core count while the window reports a spoofed one is a one-line
   check.
+- `deviceMemory` is claimed in `ApproximatedDeviceMemory`, the one value that
+  `navigator.deviceMemory` and both `Device-Memory` / `Sec-CH-Device-Memory`
+  request headers (browser and renderer side) read, so they cannot disagree.
 
 ### 0003 — user agent + client hints
 

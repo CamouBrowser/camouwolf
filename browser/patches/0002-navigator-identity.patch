@@ -153,29 +153,28 @@ diff --git a/third_party/blink/renderer/core/frame/navigator_concurrent_hardware
    return static_cast<unsigned>(base::SysInfo::NumberOfProcessors());
  }
  
-diff --git a/third_party/blink/renderer/core/frame/navigator_device_memory.cc b/third_party/blink/renderer/core/frame/navigator_device_memory.cc
---- a/third_party/blink/renderer/core/frame/navigator_device_memory.cc
-+++ b/third_party/blink/renderer/core/frame/navigator_device_memory.cc
-@@ -4,6 +4,7 @@
- 
- #include "third_party/blink/renderer/core/frame/navigator_device_memory.h"
- 
-+#include "base/camouwolf_config.h"  // CAMOUWOLF
+diff --git a/third_party/blink/common/device_memory/approximated_device_memory.cc b/third_party/blink/common/device_memory/approximated_device_memory.cc
+--- a/third_party/blink/common/device_memory/approximated_device_memory.cc
++++ b/third_party/blink/common/device_memory/approximated_device_memory.cc
+@@ -5,6 +5,7 @@
  #include "third_party/blink/public/common/device_memory/approximated_device_memory.h"
- #include "third_party/blink/public/mojom/use_counter/metrics/web_feature.mojom-shared.h"
- #include "third_party/blink/renderer/core/dom/document.h"
-@@ -12,6 +13,14 @@
- namespace blink {
  
- float NavigatorDeviceMemory::deviceMemory() const {
-+  // CAMOUWOLF: navigator.deviceMemory is quantized by spec to {0.25, 0.5, 1, 2, 4,
-+  // 8}, so the launcher only ever writes one of those — an off-ladder value is
-+  // itself the tell. It must also agree with the Device-Memory client hint and
-+  // with the hardwareConcurrency the same identity claims; the launcher derives
-+  // all three from one machine profile rather than drawing them independently.
-+  if (const auto dm = base::CamouwolfConfig::Get().GetDouble("navigator.deviceMemory")) {
+ #include "base/byte_size.h"
++#include "base/camouwolf_config.h"  // CAMOUWOLF
+ #include "base/check_op.h"
+ #include "base/feature_list.h"
+ #include "base/system/sys_info.h"
+@@ -27,6 +28,13 @@
+ 
+ // static
+ float ApproximatedDeviceMemory::GetApproximatedDeviceMemory() {
++  // CAMOUWOLF: navigator.deviceMemory and both Device-Memory request headers
++  // (browser and renderer side) read this one value, so the claim is made
++  // here. The launcher writes only a value on the spec's ladder.
++  if (const auto dm =
++          base::CamouwolfConfig::Get().GetDouble("navigator.deviceMemory")) {
 +    return static_cast<float>(*dm);
 +  }
-   return ApproximatedDeviceMemory::GetApproximatedDeviceMemory();
+   return approximated_device_memory_gb_;
  }
  

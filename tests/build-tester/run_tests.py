@@ -115,7 +115,8 @@ class Server:
                 self.send_header("Cache-Control", "no-store")
                 # Ask for every high-entropy hint, as a site that fingerprints does.
                 self.send_header("Accept-CH", "Sec-CH-UA-Platform-Version, Sec-CH-UA-Arch, Sec-CH-UA-Bitness, "
-                                 "Sec-CH-UA-Model, Sec-CH-UA-Full-Version-List, Sec-CH-UA-WoW64")
+                                 "Sec-CH-UA-Model, Sec-CH-UA-Full-Version-List, Sec-CH-UA-WoW64, "
+                                 "Device-Memory, Sec-CH-Device-Memory")
                 self.end_headers()
                 self.wfile.write(body)
 
@@ -276,6 +277,12 @@ def compare(claimed: Dict[str, Any], served: Optional[List[str]], os_name: str, 
             f"headers {dict((k, v) for k, v in fetched.items() if k.startswith('sec-ch-ua-'))}, JS {high}")
     else:
         c["highEntropyHeadersMatchJs"] = check(False, "Accept-CH was sent and the fetch carried no Sec-CH-UA-Platform-Version")
+    # The browser and the renderer each write a device-memory header; both
+    # must say what navigator.deviceMemory says.
+    memory = {k: fetched.get(k) for k in ("device-memory", "sec-ch-device-memory")}
+    c["deviceMemoryHeadersMatchJs"] = check(
+        all(v is not None and float(v) == nav.get("deviceMemory") for v in memory.values()),
+        f"headers {memory}, navigator.deviceMemory {nav.get('deviceMemory')}")
 
     # ---- Worker: the same identity off the main thread ---------------------
     c = out["Worker"] = {}
