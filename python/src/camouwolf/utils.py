@@ -822,17 +822,9 @@ def context_identity(
                 config.setdefault(key, value)
         locale = locale or launch_languages(from_options)
     canvas_noise = 'canvas:farblingToken' in launch
-    if not canvas_noise:
-        # The browser draws its canvas as its launch GPU does, unfarbled.
-        launch_gpu = (launch.get('webGl:vendor'), launch.get('webGl:renderer'))
-        gpu = (fingerprint or {}).get('gpu') or {}
-        drawn_gpu = webgl_config or ((gpu.get('vendor'), gpu.get('renderer')) if fingerprint else launch_gpu)
-        if tuple(drawn_gpu) != launch_gpu:
-            raise ValueError(
-                f'NewContext: the browser launched without canvas farbling, so its canvas is its '
-                f'{launch_gpu[1]!r}. A context claiming another GPU needs a browser launched with canvas_noise=True.'
-            )
-        webgl_config = None if fingerprint is not None else launch_gpu
+    # An unfarbled canvas is the host's, so a context claims the launch's GPU
+    # (the host's, where fpgen has it) as a launch claims the host's.
+    launch_gpu = (launch.get('webGl:vendor'), launch.get('webGl:renderer'))
     identity, languages, _ = draw_identity(
         config,
         os=target_os,
@@ -855,6 +847,7 @@ def context_identity(
         browser_binary=from_options['executable_path'],
         launch=launch,
         canvas_noise=canvas_noise,
+        host_canvas=None if canvas_noise else (lambda: launch_gpu),
     )
     identity.update({k: launch[k] for k in BROWSER_KEYS if k in launch})
     # The browser serves navigator.languages from the context's language pref.

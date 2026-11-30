@@ -652,12 +652,35 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 		const other = utils.utilsDeps
 			.chromeGpus("linux")
 			.find(([v, r]) => v !== gpu[0] || r !== gpu[1]) as [string, string];
-		await expect(
-			utils.contextIdentity(result as any, {
+		const claimed = (
+			await utils.contextIdentity(result as any, {
 				locale: "en-US",
 				webgl_config: other,
-			}),
-		).rejects.toThrow(/canvas_noise=True/);
+			})
+		).identity;
+		expect([claimed["webGl:vendor"], claimed["webGl:renderer"]]).toEqual(other);
+		expect(claimed).not.toHaveProperty("canvas:farblingToken");
+	});
+
+	it("draws an unfarbled browser's context when no machine has its GPU beside its screen", async () => {
+		const launch = await quietly(() => utils.launchOptions(base()));
+		const config = configOf(launch);
+		const other = utils.utilsDeps
+			.chromeGpus("linux")
+			.find(
+				([v, r]) =>
+					v !== config["webGl:vendor"] || r !== config["webGl:renderer"],
+			) as [string, string];
+		const draw = utils.utilsDeps.generateFingerprint;
+		utils.utilsDeps.generateFingerprint = (options: any) => {
+			if (!options.gpu({ vendor: other[0], renderer: other[1] }))
+				throw new ValueError("impossible with constraint");
+			return draw(options);
+		};
+		const { identity } = await utils.contextIdentity(launch as any, {
+			locale: "en-US",
+		});
+		expect(identity).not.toHaveProperty("canvas:farblingToken");
 	});
 
 	it("farbles another OS only, never the host's OS", async () => {

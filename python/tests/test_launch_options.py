@@ -239,8 +239,23 @@ def test_an_unfarbled_browsers_contexts_claim_its_gpu(options, monkeypatch):
     assert (identity['webGl:vendor'], identity['webGl:renderer']) == LINUX_GPU
     assert 'canvas:farblingToken' not in identity
     other = next(gpu for gpu in sorted(chrome_gpus('linux')) if gpu != LINUX_GPU)
-    with pytest.raises(ValueError, match='canvas_noise=True'):
-        utils.context_identity(launch, locale='en-US', webgl_config=other)
+    identity = utils.context_identity(launch, locale='en-US', webgl_config=other)[0]
+    assert (identity['webGl:vendor'], identity['webGl:renderer']) == other
+    assert 'canvas:farblingToken' not in identity
+
+
+def test_an_unfarbled_browsers_context_draws_when_no_machine_has_its_gpu_beside_its_screen(options, monkeypatch):
+    launch = options(os='linux')
+    draw = utils.draw_fingerprint
+
+    def no_machine_with_a_pinned_gpu(os, screen, window, webgl_config, *args, **kwargs):
+        if webgl_config:
+            raise ValueError('impossible with constraint')
+        return draw(os, screen, window, webgl_config, *args, **kwargs)
+
+    monkeypatch.setattr(utils, 'draw_fingerprint', no_machine_with_a_pinned_gpu)
+    identity = utils.context_identity(launch, locale='en-US')[0]
+    assert 'canvas:farblingToken' not in identity
 
 
 def test_the_old_noise_keys_are_gone(options):

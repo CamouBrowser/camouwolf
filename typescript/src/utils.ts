@@ -1228,27 +1228,15 @@ export async function contextIdentity(
 		contextLocale = pyTruthy(locale) ? locale : launchLanguages(fromOptions);
 	}
 	const canvasNoise = "canvas:farblingToken" in launch;
-	let contextGpu = webgl_config;
-	if (!canvasNoise) {
-		// The browser draws its canvas as its launch GPU does, unfarbled.
-		const launchGpu: [string, string] = [
-			launch["webGl:vendor"],
-			launch["webGl:renderer"],
-		];
-		const gpu = fingerprint?.gpu ?? {};
-		const drawnGpu =
-			webgl_config ?? (fingerprint ? [gpu.vendor, gpu.renderer] : launchGpu);
-		if (drawnGpu[0] !== launchGpu[0] || drawnGpu[1] !== launchGpu[1]) {
-			throw new ValueError(
-				"NewContext: the browser launched without canvas farbling, so its canvas is its " +
-					`${pyRepr(launchGpu[1])}. A context claiming another GPU needs a browser launched with canvas_noise=True.`,
-			);
-		}
-		contextGpu = fingerprint ? null : launchGpu;
-	}
+	// An unfarbled canvas is the host's, so a context claims the launch's GPU
+	// (the host's, where fpgen has it) as a launch claims the host's.
+	const launchGpu: [string, string] = [
+		launch["webGl:vendor"],
+		launch["webGl:renderer"],
+	];
 	const { languages } = await drawIdentity(config, {
 		os: targetOs,
-		webgl_config: contextGpu,
+		webgl_config,
 		geoip: Boolean(proxy),
 		proxy,
 		block_webrtc: (fromOptions.args ?? []).includes(WEBRTC_BLOCK_SWITCH),
@@ -1264,6 +1252,7 @@ export async function contextIdentity(
 		browserBinary: fromOptions.executablePath,
 		launch,
 		canvas_noise: canvasNoise,
+		hostCanvas: canvasNoise ? null : async () => launchGpu,
 	});
 	for (const key of BROWSER_KEYS) {
 		if (key in launch) config[key] = launch[key];
