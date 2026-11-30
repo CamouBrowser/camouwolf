@@ -371,6 +371,14 @@ const buildTester = (() => {
     try {
       out.keyboard = navigator.keyboard ? Array.from((await navigator.keyboard.getLayoutMap()).entries()).map(([k, v]) => `${k}=${v}`) : null;
     } catch (error) { out.keyboard = { error: String(error) }; }
+    // A frame the keyboard-map permissions policy blocks is refused, as stock.
+    out.keyboardBlocked = await new Promise((resolve) => {
+      const frame = document.createElement("iframe");
+      frame.allow = "keyboard-map 'none'";
+      frame.onload = () => frame.contentWindow.navigator.keyboard.getLayoutMap()
+        .then(() => "resolved", (error) => error.name).then((outcome) => { frame.remove(); resolve(outcome); });
+      document.body.append(frame);
+    });
     try {
       out.fetchHeaders = await (await fetch("/headers?from=page")).json();
     } catch (error) { out.fetchHeaders = { error: String(error) }; }

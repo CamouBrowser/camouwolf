@@ -308,8 +308,9 @@ reports **zero** devices, which a real consumer desktop essentially never does.
 
 `keyboard_layout.cc`. `navigator.keyboard.getLayoutMap()` names the physical
 keyboard and has nothing to do with `navigator.language` — which is why it is
-checked. Resolved locally without touching the mojo service, so the browser
-process is never asked for the host layout.
+checked. The request still goes to the browser, and only a granted one
+resolves to the claimed map, so a frame the `keyboard-map` permissions policy
+blocks gets stock's `SecurityError`.
 
 ### 0015 — network information
 

@@ -449,6 +449,8 @@ def compare(claimed: Dict[str, Any], served: Optional[List[str]], os_name: str, 
         keyboard = got.get("keyboard")
         c["keyboardLayout"] = check(isinstance(keyboard, list) and sorted(keyboard) == sorted(claimed["keyboard.layoutMap"]),
                                     f"claimed {len(claimed['keyboard.layoutMap'])} keys, saw {str(keyboard)[:200]}")
+    c["keyboardLayoutObeysPermissionsPolicy"] = check(got.get("keyboardBlocked") == "SecurityError",
+                                                      f"blocked frame's getLayoutMap(): {got.get('keyboardBlocked')}")
     if claimed.get("systemColors"):
         bad = [f"{k}: claimed {v:#08x}, saw {probe['systemColors'].get(k)}" for k, v in claimed["systemColors"].items()
                if probe["systemColors"].get(k) != v]
