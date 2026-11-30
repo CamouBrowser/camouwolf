@@ -32,6 +32,7 @@ Chromium 152:
 | `SkBitmap` used | `#include ".../SkBitmap.h"` | upstream includes only SkImage/SkSurface |
 | static-local cache for a `const String&` getter | assign the member in the ctor | pins the first object's value process-wide |
 | `SetIcuTimeZoneAndNotifyV8()` in a ctor | `icu::TimeZone::adoptDefault()` | notify path walks scheduler/pages/workers, none of which exist yet |
+| `String::Substring`, `StartsWith`, `IsASCIIAlphanumeric` | `substr`, `starts_with`, `IsAsciiAlphanumeric` | no such member (hit on Chromium 158) |
 
 The general lesson, worth applying to any new patch: **read the upstream
 declaration, do not recall it.** `browser/scripts/fetch-sources.sh` mirrors the
