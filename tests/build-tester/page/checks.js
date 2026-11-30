@@ -367,6 +367,11 @@ const buildTester = (() => {
     try {
       const devices = await navigator.mediaDevices.enumerateDevices();
       out.mediaDevices = devices.map((d) => d.kind);
+      // Stock builds every input as an InputDeviceInfo; its methods check the receiver.
+      out.mediaDeviceClasses = devices.map((d) => {
+        try { InputDeviceInfo.prototype.getCapabilities.call(d); return `${d.kind}:${d.constructor.name}:branded`; }
+        catch { return `${d.kind}:${d.constructor.name}`; }
+      });
     } catch (error) { out.mediaDevices = { error: String(error) }; }
     try {
       out.keyboard = navigator.keyboard ? Array.from((await navigator.keyboard.getLayoutMap()).entries()).map(([k, v]) => `${k}=${v}`) : null;

@@ -445,6 +445,10 @@ def compare(claimed: Dict[str, Any], served: Optional[List[str]], os_name: str, 
     if "mediaDevices:enumerated" in claimed:
         kinds = [str(entry).split("|")[0] for entry in claimed["mediaDevices:enumerated"]]
         c["mediaDevices"] = check(got.get("mediaDevices") == kinds, f"claimed {kinds}, saw {got.get('mediaDevices')}")
+        classes = [f"{kind}:InputDeviceInfo:branded" if kind.endswith("input") else f"{kind}:MediaDeviceInfo"
+                   for kind in kinds]
+        c["mediaDeviceClasses"] = check(got.get("mediaDeviceClasses") == classes,
+                                        f"expected {classes}, saw {got.get('mediaDeviceClasses')}")
     if "keyboard.layoutMap" in claimed:
         keyboard = got.get("keyboard")
         c["keyboardLayout"] = check(isinstance(keyboard, list) and sorted(keyboard) == sorted(claimed["keyboard.layoutMap"]),

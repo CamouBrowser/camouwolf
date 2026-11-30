@@ -303,6 +303,9 @@ no voices, mostly Linux ones, so those identities report an empty list.
 `media_devices.cc`. `enumerateDevices()` needs no permission — labels are hidden
 until it is granted, but the count and structure are not. A headless container
 reports **zero** devices, which a real consumer desktop essentially never does.
+The claimed list replaces the host's enumeration before stock's own loop builds
+the objects, so an input is an `InputDeviceInfo` (`getCapabilities()`, its
+prototype and brand checks) exactly as a real one is.
 
 ### 0014 — keyboard layout
 
