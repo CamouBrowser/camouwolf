@@ -1228,27 +1228,15 @@ export async function contextIdentity(
 		contextLocale = pyTruthy(locale) ? locale : launchLanguages(fromOptions);
 	}
 	const canvasNoise = "canvas:farblingToken" in launch;
-	let contextGpu = webgl_config;
-	if (!canvasNoise) {
-		// The browser draws its canvas as its launch GPU does, unfarbled.
-		const launchGpu: [string, string] = [
-			launch["webGl:vendor"],
-			launch["webGl:renderer"],
-		];
-		const gpu = fingerprint?.gpu ?? {};
-		const drawnGpu =
-			webgl_config ?? (fingerprint ? [gpu.vendor, gpu.renderer] : launchGpu);
-		if (drawnGpu[0] !== launchGpu[0] || drawnGpu[1] !== launchGpu[1]) {
-			throw new ValueError(
-				"NewContext: the browser launched without canvas farbling, so its canvas is its " +
-					`${pyRepr(launchGpu[1])}. A context claiming another GPU needs a browser launched with canvas_noise=True.`,
-			);
-		}
-		contextGpu = fingerprint ? null : launchGpu;
-	}
+	// An unfarbled canvas is the host's, so a context claims the launch's GPU
+	// (the host's, where fpgen has it) as a launch claims the host's.
+	const launchGpu: [string, string] = [
+		launch["webGl:vendor"],
+		launch["webGl:renderer"],
+	];
 	const { languages } = await drawIdentity(config, {
 		os: targetOs,
-		webgl_config: contextGpu,
+		webgl_config,
 		geoip: Boolean(proxy),
 		proxy,
 		block_webrtc: (fromOptions.args ?? []).includes(WEBRTC_BLOCK_SWITCH),
@@ -1264,6 +1252,7 @@ export async function contextIdentity(
 		browserBinary: fromOptions.executablePath,
 		launch,
 		canvas_noise: canvasNoise,
+		hostCanvas: canvasNoise ? null : async () => launchGpu,
 	});
 	for (const key of BROWSER_KEYS) {
 		if (key in launch) config[key] = launch[key];
@@ -1704,6 +1693,15 @@ export function speaks(language: string): (value: unknown) => boolean {
 		pyStr(value[0]).split("-")[0].toLowerCase() === wanted;
 }
 
+/** Whether `err` is fpgen finding no recorded machine that fits the constraints. */
+function noRecordedMachine(err: unknown): boolean {
+	return (
+		err instanceof ValueError ||
+		err instanceof FpgenValueError ||
+		err instanceof RuntimeError
+	);
+}
+
 /**
  * Draw an fpgen Chrome fingerprint whose GPU the identity may claim.
  *
@@ -1755,12 +1753,7 @@ export async function drawFingerprint(
 		try {
 			return await drawFingerprint(hostOs, screen, window, host, language, cpu);
 		} catch (err) {
-			if (
-				err instanceof ValueError ||
-				err instanceof FpgenValueError ||
-				err instanceof RuntimeError
-			)
-				return fingerprint;
+			if (noRecordedMachine(err)) return fingerprint;
 			throw err;
 		}
 	}
@@ -1983,7 +1976,7 @@ export interface LaunchOptions {
 	 * them. They travel in the config's environment variables, never on the
 	 * command line. */
 	proxy?: ProxyConfig;
-	/** Keep the HTTP disk cache. Off by default. */
+	/** Keep the HTTP cache. On by default: a page sees a missing cache in what it re-fetches. */
 	enable_cache?: boolean;
 	/** Arguments to pass to the browser. */
 	args?: string[];
@@ -2009,12 +2002,11 @@ export interface LaunchOptions {
 	pin_cpu_cores?: boolean;
 	/**
 	 * Farble canvas readback as Brave does (canvas:farblingToken). Left
-	 * unset, it is on, with a warning, when the identity's canvas is not this
-	 * host's: another OS, or a GPU other than this host's. On the host's OS
-	 * the identity claims the host's GPU where fpgen recorded it, which the
-	 * launcher reads by starting the browser once. A headless="virtual" or
-	 * "virtual-gpu" display is started only after the identity is drawn, so
-	 * those launches are farbled.
+	 * unset, it is on, with a warning, only when the identity is on another
+	 * OS than this host. On the host's OS the identity claims the host's GPU
+	 * where fpgen recorded it, which the launcher reads by starting the
+	 * browser once (not for a headless="virtual" or "virtual-gpu" display,
+	 * which starts only after the draw).
 	 */
 	canvas_noise?: boolean | null;
 	/** Allow an identity on an OS this host cannot pass for. */
@@ -2073,8 +2065,8 @@ export type HostCanvas = () => Promise<readonly [string, string] | null>;
  * and core count are the launch's, which one browser process cannot vary.
  *
  * The canvas is farbled when `canvas_noise` says so or, left null, when the
- * identity's canvas is not this host's: another OS, or a GPU other than the
- * one `hostCanvas` reads.
+ * identity is on another OS than this host. `hostCanvas` reads the host's
+ * GPU, which an identity on the host's OS claims where fpgen recorded it.
  */
 export async function drawIdentity(
 	config: Config,
@@ -2162,7 +2154,9 @@ export async function drawIdentity(
 
 	if (launch) {
 		// The window, and so the screen it sits on, is the browser's: a
-		// context's machine is drawn with the launch's screen.
+		// context's machine is drawn with the launch's screen where fpgen has
+		// one. A screen rescaled from a zoomed ratio (repairDevicePixelRatio)
+		// may be no record's, and any machine then stands under that geometry.
 		const width = launch["screen.width"];
 		const height = launch["screen.height"];
 		screen = new Screen({
@@ -2178,15 +2172,22 @@ export async function drawIdentity(
 		(fingerprint === undefined || fingerprint === null) &&
 		!("navigator.userAgent" in config)
 	) {
-		fingerprint = await drawFingerprint(
-			osOption,
-			screen ?? displayBound,
-			window,
-			webgl_config,
-			languages?.[0],
-			cpu,
-			hostCanvas,
-		);
+		const draw = (bound: Screen | null | undefined) =>
+			drawFingerprint(
+				osOption,
+				bound,
+				window,
+				webgl_config,
+				languages?.[0],
+				cpu,
+				hostCanvas,
+			);
+		try {
+			fingerprint = await draw(screen ?? displayBound);
+		} catch (err) {
+			if (!launch || !noRecordedMachine(err)) throw err;
+			fingerprint = await draw(null);
+		}
 	} else if (fingerprint !== undefined && fingerprint !== null) {
 		if (pyTruthy(webgl_config)) {
 			throw new ValueError(
@@ -2302,17 +2303,12 @@ export async function drawIdentity(
 	if (pyTruthy(colors)) setDefault(config, "systemColors", { ...colors });
 
 	// ---- canvas ------------------------------------------------------------
-	// Canvas pixels are the host's rendering. On another OS, or another GPU,
-	// Brave's farbling (patch 0047) hides the host's hash instead.
+	// Canvas pixels are the host's rendering. On another OS Brave's farbling
+	// (patch 0047) hides the host's hash; on the host's OS farbling is itself
+	// the tell a page can see (ci/tribal-rules.yml: no-readback-noise).
 	let farble = canvas_noise;
 	if (farble === undefined || farble === null) {
-		const host =
-			targetOs === utilsDeps.osName() && hostCanvas ? await hostCanvas() : null;
-		farble = !(
-			host &&
-			config["webGl:vendor"] === host[0] &&
-			config["webGl:renderer"] === host[1]
-		);
+		farble = targetOs !== utilsDeps.osName();
 		if (farble)
 			LeakWarning.warn(loadWarnings().canvas_noise, i_know_what_im_doing);
 	}
@@ -2620,7 +2616,7 @@ export async function launchOptions({
 		recorded: preset?.config,
 		canvas_noise,
 		// A display the launcher owns is sized to the identity, so it cannot
-		// render the probe before the draw; its canvas is farbled.
+		// render the probe before the draw.
 		hostCanvas:
 			(canvas_noise !== undefined && canvas_noise !== null) || ownedDisplay
 				? null
@@ -2650,7 +2646,7 @@ export async function launchOptions({
 		LeakWarning.warn(loadWarnings().block_webgl, i_know_what_im_doing);
 		args.push("--disable-webgl", "--disable-webgl2");
 	}
-	if (!enable_cache) args.push("--disk-cache-size=1");
+	if (enable_cache === false) args.push("--disk-cache-size=1");
 
 	utilsDeps.addDefaultAddons(addons, exclude_addons);
 	if (addons.length) {

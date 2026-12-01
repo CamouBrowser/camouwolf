@@ -8,7 +8,7 @@ import platform
 import re
 import secrets
 import subprocess  # nosec
-from functools import wraps
+from functools import partial, wraps
 from os import environ
 from os.path import abspath
 from pathlib import Path
@@ -822,17 +822,9 @@ def context_identity(
                 config.setdefault(key, value)
         locale = locale or launch_languages(from_options)
     canvas_noise = 'canvas:farblingToken' in launch
-    if not canvas_noise:
-        # The browser draws its canvas as its launch GPU does, unfarbled.
-        launch_gpu = (launch.get('webGl:vendor'), launch.get('webGl:renderer'))
-        gpu = (fingerprint or {}).get('gpu') or {}
-        drawn_gpu = webgl_config or ((gpu.get('vendor'), gpu.get('renderer')) if fingerprint else launch_gpu)
-        if tuple(drawn_gpu) != launch_gpu:
-            raise ValueError(
-                f'NewContext: the browser launched without canvas farbling, so its canvas is its '
-                f'{launch_gpu[1]!r}. A context claiming another GPU needs a browser launched with canvas_noise=True.'
-            )
-        webgl_config = None if fingerprint is not None else launch_gpu
+    # An unfarbled canvas is the host's, so a context claims the launch's GPU
+    # (the host's, where fpgen has it) as a launch claims the host's.
+    launch_gpu = (launch.get('webGl:vendor'), launch.get('webGl:renderer'))
     identity, languages, _ = draw_identity(
         config,
         os=target_os,
@@ -855,6 +847,7 @@ def context_identity(
         browser_binary=from_options['executable_path'],
         launch=launch,
         canvas_noise=canvas_noise,
+        host_canvas=None if canvas_noise else (lambda: launch_gpu),
     )
     identity.update({k: launch[k] for k in BROWSER_KEYS if k in launch})
     # The browser serves navigator.languages from the context's language pref.
@@ -1168,6 +1161,10 @@ def speaks(language: str) -> Callable[[Any], bool]:
     return condition
 
 
+# What fpgen raises when no recorded machine fits the constraints.
+NO_RECORDED_MACHINE = (ValueError, RuntimeError)
+
+
 def draw_fingerprint(
     os: Optional[ListOrString],
     screen: Optional[Screen],
@@ -1202,7 +1199,7 @@ def draw_fingerprint(
         # the screen, window or CPU; the first draw then stands, farbled.
         try:
             return draw_fingerprint(OS_NAMES[OS_NAME], screen, window, host, language, cpu)
-        except (ValueError, RuntimeError):
+        except NO_RECORDED_MACHINE:
             return fingerprint
     names = [os] if isinstance(os, str) else list(os or [])
     if webgl_config:
@@ -1322,8 +1319,8 @@ def draw_identity(
     the core count.
 
     The canvas is farbled when `canvas_noise` says so or, left None, when the
-    identity's canvas is not this host's: another OS, or a GPU other than the
-    one `host_canvas` reads.
+    identity is on another OS than this host. `host_canvas` reads the host's
+    GPU, which an identity on the host's OS claims where fpgen recorded it.
     """
     _caller_keys = frozenset(config)
     _user_set_screen_window = is_domain_set(config, 'screen.', 'window.')
@@ -1377,17 +1374,25 @@ def draw_identity(
     # A caller who names the user agent themselves has pinned the identity.
     if launch is not None:
         # The window, and so the screen it sits on, is the browser's: a
-        # context's machine is drawn with the launch's screen.
+        # context's machine is drawn with the launch's screen where fpgen has
+        # one. A screen rescaled from a zoomed ratio (repair_device_pixel_ratio)
+        # may be no record's, and any machine then stands under that geometry.
         screen = Screen(
             min_width=launch.get('screen.width'), max_width=launch.get('screen.width'),
             min_height=launch.get('screen.height'), max_height=launch.get('screen.height'),
         )
         window = None
     if fingerprint is None and 'navigator.userAgent' not in config:
-        fingerprint = draw_fingerprint(
-            os, screen or display_bound, window, webgl_config, languages[0] if languages else None, cpu,
-            host_canvas,
+        draw = partial(
+            draw_fingerprint, os, window=window, webgl_config=webgl_config,
+            language=languages[0] if languages else None, cpu=cpu, host_canvas=host_canvas,
         )
+        try:
+            fingerprint = draw(screen or display_bound)
+        except NO_RECORDED_MACHINE:
+            if launch is None:
+                raise
+            fingerprint = draw(None)
     elif fingerprint is not None:
         if webgl_config:
             raise ValueError('webgl_config draws the fingerprint; it cannot be combined with `fingerprint`')
@@ -1472,11 +1477,11 @@ def draw_identity(
         config.setdefault('systemColors', dict(colors))
 
     # ---- canvas ------------------------------------------------------------
-    # Canvas pixels are the host's rendering. On another OS, or another GPU,
-    # Brave's farbling (patch 0047) hides the host's hash instead.
+    # Canvas pixels are the host's rendering. On another OS Brave's farbling
+    # (patch 0047) hides the host's hash; on the host's OS farbling is itself
+    # the tell a page can see (ci/tribal-rules.yml: no-readback-noise).
     if canvas_noise is None:
-        claimed_gpu = (config.get('webGl:vendor'), config.get('webGl:renderer'))
-        canvas_noise = not (target_os == OS_NAME and host_canvas is not None and claimed_gpu == host_canvas())
+        canvas_noise = target_os != OS_NAME
         if canvas_noise:
             LeakWarning.warn(WARNINGS_DATA['canvas_noise'], i_know_what_im_doing)
     if canvas_noise:
@@ -1687,7 +1692,8 @@ def launch_options(
             answers the proxy's RFC 1929 challenge with them. They travel in
             the config's environment variables, never on the command line.
         enable_cache (Optional[bool]):
-            Keep the HTTP disk cache. Off by default.
+            Keep the HTTP cache. On by default: every real browser has one, and
+            a page sees a missing cache in what it re-fetches and revalidates.
         args (Optional[List[str]]):
             Arguments to pass to the browser. Automation markers and switches
             that change web-visible behaviour are dropped; a switch that would
@@ -1720,12 +1726,11 @@ def launch_options(
             as the host's x86-64 CPU does.
         canvas_noise (Optional[bool]):
             Farble canvas readback as Brave does (canvas:farblingToken). Left
-            None, it is on, with a warning, when the identity's canvas is not
-            this host's: another OS, or a GPU other than this host's. On the
-            host's OS the identity claims the host's GPU where fpgen recorded
-            it, which the launcher reads by starting the browser once. A
-            headless='virtual' or 'virtual-gpu' display is started only after
-            the identity is drawn, so those launches are farbled.
+            None, it is on, with a warning, only when the identity is on
+            another OS than this host. On the host's OS the identity claims
+            the host's GPU where fpgen recorded it, which the launcher reads
+            by starting the browser once (not for a headless='virtual' or
+            'virtual-gpu' display, which starts only after the draw).
         allow_os_mismatch (Optional[bool]):
             Allow an identity on an OS this host cannot pass for.
         i_know_what_im_doing (Optional[bool]):
@@ -1865,7 +1870,7 @@ def launch_options(
         recorded=preset.config if preset else None,
         canvas_noise=canvas_noise,
         # A display the launcher owns is sized to the identity, so it cannot
-        # render the probe before the draw; its canvas is farbled.
+        # render the probe before the draw.
         host_canvas=None if canvas_noise is not None or owned_display else (
             lambda: host_gpu(browser_binary, headless is True, env, args)
         ),
@@ -1892,7 +1897,7 @@ def launch_options(
     if block_webgl:
         LeakWarning.warn(WARNINGS_DATA['block_webgl'], i_know_what_im_doing)
         args.extend(['--disable-webgl', '--disable-webgl2'])
-    if not enable_cache:
+    if enable_cache is False:
         args.append('--disk-cache-size=1')
 
     add_default_addons(addons, exclude_addons)

@@ -184,20 +184,21 @@ def test_on_the_hosts_os_the_identity_claims_the_hosts_gpu_and_is_not_farbled(op
 
 
 @pytest.mark.parametrize('host', [None, ('Google Inc. (Example)', 'ANGLE (Example, unrecorded GPU)')])
-def test_a_host_gpu_fpgen_never_recorded_is_farbled(options, monkeypatch, host):
+def test_on_the_hosts_os_a_gpu_fpgen_never_recorded_is_not_farbled(options, monkeypatch, host):
+    # A farbled canvas is caught client-side; a hash from another GPU needs a database.
     monkeypatch.setattr(utils, 'host_gpu', lambda *args: host)
-    with pytest.warns(LeakWarning, match='farbled'):
+    with warnings.catch_warnings():
+        warnings.simplefilter('error', LeakWarning)
         config = config_of(options(os='linux'))
-    assert re.fullmatch('[0-9a-f]{32}', config['canvas:farblingToken'])
+    assert 'canvas:farblingToken' not in config
 
 
-def test_a_host_gpu_fpgen_never_recorded_with_the_constraints_is_farbled(options, monkeypatch):
+def test_a_host_gpu_fpgen_never_recorded_with_the_constraints_keeps_the_first_draw(options, monkeypatch):
     intel = next(gpu for gpu in sorted(chrome_gpus('linux')) if 'Intel' in gpu[1])
     monkeypatch.setattr(utils, 'host_gpu', lambda *args: intel)
-    with pytest.warns(LeakWarning, match='farbled'):
-        config = config_of(options(os='linux', cpu={'manufacturer': 'amd'}))
+    config = config_of(options(os='linux', cpu={'manufacturer': 'amd'}))
     assert (config['webGl:vendor'], config['webGl:renderer']) != intel
-    assert re.fullmatch('[0-9a-f]{32}', config['canvas:farblingToken'])
+    assert 'canvas:farblingToken' not in config
 
 
 def test_another_os_is_farbled_with_a_token_per_launch(options, monkeypatch):
@@ -214,16 +215,15 @@ def test_canvas_noise_forces_farbling_without_probing_the_host(options, monkeypa
     assert ('canvas:farblingToken' in config) is canvas_noise
 
 
-def test_a_display_the_launcher_starts_is_farbled_without_a_probe(options, monkeypatch):
+def test_a_display_the_launcher_starts_is_not_probed_or_farbled(options, monkeypatch):
     from camoucore.virtdisplay import VirtualDisplay
     from camouwolf.product import PRODUCT
 
     display = VirtualDisplay(PRODUCT)
     monkeypatch.setattr(display, 'get', lambda: ':99')
     monkeypatch.setattr(utils, 'host_gpu', lambda *args: pytest.fail('probed before the display started'))
-    with pytest.warns(LeakWarning, match='farbled'):
-        config = config_of(options(os='linux', headless=False, virtual_display=display))
-    assert 'canvas:farblingToken' in config
+    config = config_of(options(os='linux', headless=False, virtual_display=display))
+    assert 'canvas:farblingToken' not in config
 
 
 def test_a_farbled_browsers_contexts_each_get_their_own_token(options):
@@ -239,8 +239,39 @@ def test_an_unfarbled_browsers_contexts_claim_its_gpu(options, monkeypatch):
     assert (identity['webGl:vendor'], identity['webGl:renderer']) == LINUX_GPU
     assert 'canvas:farblingToken' not in identity
     other = next(gpu for gpu in sorted(chrome_gpus('linux')) if gpu != LINUX_GPU)
-    with pytest.raises(ValueError, match='canvas_noise=True'):
-        utils.context_identity(launch, locale='en-US', webgl_config=other)
+    identity = utils.context_identity(launch, locale='en-US', webgl_config=other)[0]
+    assert (identity['webGl:vendor'], identity['webGl:renderer']) == other
+    assert 'canvas:farblingToken' not in identity
+
+
+def test_an_unfarbled_browsers_context_draws_when_no_machine_has_its_gpu_beside_its_screen(options, monkeypatch):
+    launch = options(os='linux')
+    draw = utils.draw_fingerprint
+
+    def no_machine_with_a_pinned_gpu(os, screen, window, webgl_config, *args, **kwargs):
+        if webgl_config:
+            raise ValueError('impossible with constraint')
+        return draw(os, screen, window, webgl_config, *args, **kwargs)
+
+    monkeypatch.setattr(utils, 'draw_fingerprint', no_machine_with_a_pinned_gpu)
+    identity = utils.context_identity(launch, locale='en-US')[0]
+    assert 'canvas:farblingToken' not in identity
+
+
+def test_a_context_draws_on_a_launch_screen_no_recorded_machine_has(options, monkeypatch):
+    # A launch screen rescaled from a zoomed ratio is no record's.
+    launch = options(os='linux')
+    draw = utils.draw_fingerprint
+
+    def no_machine_with_that_screen(os, screen, *args, **kwargs):
+        if screen is not None:
+            raise ValueError('impossible with constraint')
+        return draw(os, screen, *args, **kwargs)
+
+    monkeypatch.setattr(utils, 'draw_fingerprint', no_machine_with_that_screen)
+    identity = utils.context_identity(launch, locale='en-US')[0]
+    launched = config_of(launch)
+    assert all(identity[k] == launched[k] for k in launched if k.startswith(('screen.', 'window.')))
 
 
 def test_the_old_noise_keys_are_gone(options):
@@ -528,8 +559,9 @@ def test_the_block_options_and_the_cache(options):
     assert 'imagesEnabled=false' in blink_settings(args)
     assert '--force-webrtc-ip-handling-policy=disable_non_proxied_udp' in args
     assert '--disable-webgl' in args and '--disable-webgl2' in args
-    assert '--disk-cache-size=1' in args
-    assert '--disk-cache-size=1' not in options(os='linux', enable_cache=True)['args']
+    # The cache is kept unless asked off: a page sees a browser with none.
+    assert not any(a.startswith('--disk-cache-size') for a in args)
+    assert '--disk-cache-size=1' in options(os='linux', enable_cache=False)['args']
 
 
 

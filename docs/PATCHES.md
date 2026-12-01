@@ -32,6 +32,7 @@ Chromium 152:
 | `SkBitmap` used | `#include ".../SkBitmap.h"` | upstream includes only SkImage/SkSurface |
 | static-local cache for a `const String&` getter | assign the member in the ctor | pins the first object's value process-wide |
 | `SetIcuTimeZoneAndNotifyV8()` in a ctor | `icu::TimeZone::adoptDefault()` | notify path walks scheduler/pages/workers, none of which exist yet |
+| `String::Substring`, `StartsWith`, `IsASCIIAlphanumeric` | `substr`, `starts_with`, `IsAsciiAlphanumeric` | no such member (hit on Chromium 158) |
 
 The general lesson, worth applying to any new patch: **read the upstream
 declaration, do not recall it.** `browser/scripts/fetch-sources.sh` mirrors the
@@ -73,7 +74,7 @@ processes reconstruct the same identity with no IPC and no mojo plumbing.
 ### 0002 — navigator identity
 
 `navigator.cc`, `navigator_id.cc`, `navigator_base.cc`, `navigator_concurrent_hardware.cc`,
-`navigator_device_memory.cc`.
+`approximated_device_memory.cc`.
 
 - **`navigator.webdriver` is hard-`false`.** Upstream returns `true` under either
   the `AutomationControlled` runtime feature (set by `--enable-automation`,
@@ -86,6 +87,9 @@ processes reconstruct the same identity with no IPC and no mojo plumbing.
   and `NavigatorConcurrentHardware` (worker) — because a Worker reporting the
   host's real core count while the window reports a spoofed one is a one-line
   check.
+- `deviceMemory` is claimed in `ApproximatedDeviceMemory`, the one value that
+  `navigator.deviceMemory` and both `Device-Memory` / `Sec-CH-Device-Memory`
+  request headers (browser and renderer side) read, so they cannot disagree.
 
 ### 0003 — user agent + client hints
 
@@ -121,6 +125,10 @@ Chrome's own invariant; the key exists because Camoufox fingerprints carry both.
 launcher enforces `availHeight < height`: CreepJS computes
 `noTaskbar = (height === availHeight && width === availWidth)` as a
 Like-Headless flag, and that is exactly what stock headless reports.
+
+Stock's own answers come before a claim: a detached frame's `screen` reads 0
+(24 for the depths), and `isExtended` stays false where the
+`window-management` permissions policy blocks it.
 
 ### 0005 — languages
 
@@ -190,6 +198,15 @@ is patched because `WebGL2RenderingContextBase::getParameter` answers the
 WebGL2-only names itself and never reaches the base class for them. Values:
 number, bool, string, `null` (a configured null), or a list of 2–4 numbers,
 which becomes the `Float32Array`/`Int32Array` upstream returns for that name.
+
+A shader reads the same limits from GLSL's built-in constants
+(`gl_MaxVertexUniformVectors` and the rest), which the GPU process's compiler
+fills from the host's GPU. That process is shared by contexts claiming
+different GPUs, so `shaderSource()` substitutes the claimed value for each
+built-in a configured limit restates before the source leaves the renderer;
+`getShaderSource()` still returns the page's text. The compiler folds those
+constants to literals anyway. It still enforces the host's limit when it packs
+uniforms: a claimed limit below the host's is not a compile error.
 
 **`webGl:supportedExtensions` / `webGl2:supportedExtensions`** — a list of
 names, enforced in `ExtensionSupportedAndAllowed()`, the one predicate both
@@ -300,13 +317,17 @@ no voices, mostly Linux ones, so those identities report an empty list.
 `media_devices.cc`. `enumerateDevices()` needs no permission — labels are hidden
 until it is granted, but the count and structure are not. A headless container
 reports **zero** devices, which a real consumer desktop essentially never does.
+The claimed list replaces the host's enumeration before stock's own loop builds
+the objects, so an input is an `InputDeviceInfo` (`getCapabilities()`, its
+prototype and brand checks) exactly as a real one is.
 
 ### 0014 — keyboard layout
 
 `keyboard_layout.cc`. `navigator.keyboard.getLayoutMap()` names the physical
 keyboard and has nothing to do with `navigator.language` — which is why it is
-checked. Resolved locally without touching the mojo service, so the browser
-process is never asked for the host layout.
+checked. The request still goes to the browser, and only a granted one
+resolves to the claimed map, so a frame the `keyboard-map` permissions policy
+blocks gets stock's `SecurityError`.
 
 ### 0015 — network information
 
@@ -986,10 +1007,10 @@ can be the canvas's own pixels, which would make later reads drift and the
 noise stack up, so `toDataURL` and `toBlob` farble a copy
 (`CamouwolfPerturbedCopy`, `ImageDataBuffer::ReplacePixels`).
 
-The launcher sets the key only when the identity's canvas is not the host's:
-another OS, or a GPU the host does not render on (`no-readback-noise` in
-`ci/tribal-rules.yml`). On the host's OS it claims the host's GPU where fpgen
-recorded it, so the canvas is the claimed machine's and stays unfarbled.
+The launcher sets the key only when the identity is on another OS than the
+host (`no-readback-noise` in `ci/tribal-rules.yml`). On the host's OS it claims
+the host's GPU where fpgen recorded it and leaves the canvas unfarbled either
+way: a farbled canvas is a tell a page finds without any database.
 
 ### 0048 — another CPU's arithmetic in Skia and Opus (`cpu:identity`)
 

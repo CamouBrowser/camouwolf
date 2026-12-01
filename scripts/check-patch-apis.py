@@ -79,6 +79,16 @@ BANNED: list[tuple[str, str]] = [
         "FindDict()/FindList()/TakeDict() return the new types.",
     ),
     (
+        r"\.(Substring|StartsWith)\(",
+        "String::substr / String::starts_with — blink::String took the "
+        "std::string spellings (find, contains, substr, starts_with).",
+    ),
+    (
+        r"\bIsASCII[A-Z]\w*\(",
+        "IsAsciiAlpha / IsAsciiAlphanumeric / ... — WTF spells Ascii in "
+        "camel case.",
+    ),
+    (
         r"DEFINE_THREAD_SAFE_STATIC_LOCAL\([^)]*String[^)]*CamouwolfConfig",
         "assignment in the constructor — caching a spoofed value in a function "
         "local static pins the FIRST object's value for the process lifetime.",
