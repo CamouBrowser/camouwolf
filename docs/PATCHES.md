@@ -32,6 +32,7 @@ Chromium 152:
 | `SkBitmap` used | `#include ".../SkBitmap.h"` | upstream includes only SkImage/SkSurface |
 | static-local cache for a `const String&` getter | assign the member in the ctor | pins the first object's value process-wide |
 | `SetIcuTimeZoneAndNotifyV8()` in a ctor | `icu::TimeZone::adoptDefault()` | notify path walks scheduler/pages/workers, none of which exist yet |
+| `String::Substring`, `StartsWith`, `IsASCIIAlphanumeric` | `substr`, `starts_with`, `IsAsciiAlphanumeric` | no such member (hit on Chromium 158) |
 
 The general lesson, worth applying to any new patch: **read the upstream
 declaration, do not recall it.** `browser/scripts/fetch-sources.sh` mirrors the
@@ -63,23 +64,17 @@ fuzzy hunk in the wrong place and report success.
 
 ### 0001 — config plumbing
 
-Adds `base/camouwolf_config.{h,cc}` and `base/camouwolf_farble.h` to `base/BUILD.gn`.
+Adds `base/camouwolf_config.{h,cc}` to `base/BUILD.gn`.
 
 `CamouwolfConfig` reads `CAMOU_CONFIG_1..N` from the environment once per process,
 under a `NoDestructor` + `call_once`, and exposes typed getters. Every Chromium
 process inherits the environment at spawn, so browser, renderer, GPU and utility
 processes reconstruct the same identity with no IPC and no mojo plumbing.
 
-`camouwolf_farble.h` holds the seeded perturbation shared by canvas 2D, canvas
-encode, WebGL readback and audio. One helper rather than four, because a
-detector that hashes two of those surfaces and compares them catches
-independent perturbation — the two hashes stop agreeing the way they do on real
-hardware.
-
 ### 0002 — navigator identity
 
 `navigator.cc`, `navigator_id.cc`, `navigator_base.cc`, `navigator_concurrent_hardware.cc`,
-`navigator_device_memory.cc`.
+`approximated_device_memory.cc`.
 
 - **`navigator.webdriver` is hard-`false`.** Upstream returns `true` under either
   the `AutomationControlled` runtime feature (set by `--enable-automation`,
@@ -92,6 +87,9 @@ hardware.
   and `NavigatorConcurrentHardware` (worker) — because a Worker reporting the
   host's real core count while the window reports a spoofed one is a one-line
   check.
+- `deviceMemory` is claimed in `ApproximatedDeviceMemory`, the one value that
+  `navigator.deviceMemory` and both `Device-Memory` / `Sec-CH-Device-Memory`
+  request headers (browser and renderer side) read, so they cannot disagree.
 
 ### 0003 — user agent + client hints
 
@@ -127,6 +125,10 @@ Chrome's own invariant; the key exists because Camoufox fingerprints carry both.
 launcher enforces `availHeight < height`: CreepJS computes
 `noTaskbar = (height === availHeight && width === availWidth)` as a
 Like-Headless flag, and that is exactly what stock headless reports.
+
+Stock's own answers come before a claim: a detached frame's `screen` reads 0
+(24 for the depths), and `isExtended` stays false where the
+`window-management` permissions policy blocks it.
 
 ### 0005 — languages
 
@@ -196,6 +198,15 @@ is patched because `WebGL2RenderingContextBase::getParameter` answers the
 WebGL2-only names itself and never reaches the base class for them. Values:
 number, bool, string, `null` (a configured null), or a list of 2–4 numbers,
 which becomes the `Float32Array`/`Int32Array` upstream returns for that name.
+
+A shader reads the same limits from GLSL's built-in constants
+(`gl_MaxVertexUniformVectors` and the rest), which the GPU process's compiler
+fills from the host's GPU. That process is shared by contexts claiming
+different GPUs, so `shaderSource()` substitutes the claimed value for each
+built-in a configured limit restates before the source leaves the renderer;
+`getShaderSource()` still returns the page's text. The compiler folds those
+constants to literals anyway. It still enforces the host's limit when it packs
+uniforms: a claimed limit below the host's is not a compile error.
 
 **`webGl:supportedExtensions` / `webGl2:supportedExtensions`** — a list of
 names, enforced in `ExtensionSupportedAndAllowed()`, the one predicate both
@@ -277,41 +288,13 @@ a key could only make it wrong. (Hook, if a bump ever changes that:
 constructor.) Camoufox has no
 `webGpu:*` keys to mirror; these names are Camouwolf's own.
 
-### 0009 — canvas farbling
+### Not patched: canvas, text and audio readback
 
-`base_rendering_context_2d.cc` (getImageData) and `image_data_buffer.cc`
-(toDataURL/toBlob).
-
-Both, because the classic canvas fingerprint hashes `toDataURL()` output —
-patching only `getImageData` leaves it untouched *and* makes the two disagree,
-which is a stronger signal than either hash alone.
-
-The perturbation is **deterministic**: two reads of an unchanged canvas return
-the same bytes. Per-read randomness is the loudest possible signal — a page that
-gets two different hashes has proved it is being farbled. Real hardware is
-stable across reads; so is this. It is skipped on the zero-initialized
-readback-failure path, since farbling a buffer that was never filled turns a
-transparent canvas into noise.
-
-### 0010 — text metrics
-
-`text_metrics.cc`. Quantizes `measureText().width` to the 26.6 fixed-point grid.
-
-The width's low mantissa bits encode the exact face, version, hinting settings
-and rasterizer — far more entropy than the font list. 1/64 px is the grid both
-FreeType and DirectWrite use internally, so every value returned is one the
-claimed platform could genuinely produce. Rounding to whole pixels (the naive
-fix) produces values no real browser reports.
-
-### 0011 — audio
-
-`audio_buffer.{h,cc}` and `realtime_analyser.cc`. Covers both the
-OfflineAudioContext fingerprint (render → `getChannelData` → sum) and the
-realtime AnalyserNode one.
-
-`getChannelData` perturbs **once** and caches the fact (`camouwolf_farbled_`),
-because the returned array is the live buffer: re-perturbing per call would make
-a second read differ from the first.
+Canvas and WebGL pixels, `measureText()` widths and the Web Audio render are
+what Chromium computes on the host. Stock Chrome perturbs none of them, so any
+noise is a tell a page can find by drawing twice or in two APIs; the noise
+patches that used to be here (0009, 0010, 0011) were removed
+(`no-readback-noise` in `ci/tribal-rules.yml`).
 
 ### 0012 — speech voices
 
@@ -334,13 +317,17 @@ no voices, mostly Linux ones, so those identities report an empty list.
 `media_devices.cc`. `enumerateDevices()` needs no permission — labels are hidden
 until it is granted, but the count and structure are not. A headless container
 reports **zero** devices, which a real consumer desktop essentially never does.
+The claimed list replaces the host's enumeration before stock's own loop builds
+the objects, so an input is an `InputDeviceInfo` (`getCapabilities()`, its
+prototype and brand checks) exactly as a real one is.
 
 ### 0014 — keyboard layout
 
 `keyboard_layout.cc`. `navigator.keyboard.getLayoutMap()` names the physical
 keyboard and has nothing to do with `navigator.language` — which is why it is
-checked. Resolved locally without touching the mojo service, so the browser
-process is never asked for the host layout.
+checked. The request still goes to the browser, and only a granted one
+resolves to the claimed map, so a frame the `keyboard-map` permissions policy
+blocks gets stock's `SecurityError`.
 
 ### 0015 — network information
 
@@ -800,8 +787,8 @@ window and one display), `navigator.hardwareConcurrency` (one process's
 cores), and the browser's behaviour keys (`network:ipv4Only`,
 `allowAddonNewtab`, `instantAnimations`, `showcursor`), which the launchers
 copy into the context's identity because its renderers read that in place of
-the launch's. SOCKS5 credentials are not copied. The launchers draw the rest afresh: GPU, fonts, voices, client hints,
-canvas and audio seeds. An unproxied context leaves from the browser's address,
+the launch's. SOCKS5 credentials are not copied. The launchers draw the rest afresh: GPU, fonts, voices and client
+hints. An unproxied context leaves from the browser's address,
 so it keeps the launch's timezone, position, WebRTC address and languages; a
 proxied one is placed at the proxy's exit, looked up through the proxy.
 
@@ -909,8 +896,7 @@ see "Not yet patched".
 `getImageData` asks for unpremultiplied pixels, and Ganesh unpremultiplied them
 in a shader, which rounds low-alpha pixels differently from the CPU. So read 1
 of a canvas with antialiased text differed from read 2, on Linux GL, Vulkan and
-SwiftShader backends alike, and on no real Windows machine; 0009's farbling
-perturbs both reads with one seed and cannot hide it. The backing now reads the
+SwiftShader backends alike, and on no real Windows machine. The backing now reads the
 premultiplied pixels back and unpremultiplies them on the CPU, as the later
 reads do. `--disable-accelerated-2d-canvas` (the `virtual-gpu` launch) never
 had the problem. Regression test: `tests/native/test_canvas_readback.py`.
@@ -998,3 +984,69 @@ session an automation driver attaches: a 350 ms ripple at each mouse or pointer
 press, painted in the frame overlay a page cannot read. It shows where clicks
 land, not where the pointer rests: Chromium draws no pointer in a page, and a
 hover-only position would need a page-visible element. Off by default.
+
+### 0047 — canvas farbling (`canvas:farblingToken`)
+
+`camouwolf_farbling.{h,cc}` in `core/canvas_interventions/`, called from
+`getImageData` (`base_rendering_context_2d.cc`), `toDataURL`
+(`html_canvas_element.cc`) and `toBlob` / `convertToBlob`
+(`canvas_async_blob_creator.cc`). Brave's balanced-mode farbling, ported as
+Brave has it: the pixels' HMAC-SHA256 under the site's key seeds an LFSR that
+flips the low bit of 512 channel values, so the same pixels read the same
+within a site and launch, and differ between sites and launches. WebGL
+`readPixels` is left alone, as Brave leaves it; a WebGL canvas's `toDataURL` is
+farbled.
+
+The key is the first 16 bytes of HMAC-SHA256(launch token, the top-level
+site), with an opaque storage key's nonce added, so a cross-site iframe or
+worker reads its top-level page's key. Pages that are not http or https, and
+launches without the key, are not farbled.
+
+Brave farbles the encoder's buffer in place. For a software canvas that buffer
+can be the canvas's own pixels, which would make later reads drift and the
+noise stack up, so `toDataURL` and `toBlob` farble a copy
+(`CamouwolfPerturbedCopy`, `ImageDataBuffer::ReplacePixels`).
+
+The launcher sets the key only when the identity is on another OS than the
+host (`no-readback-noise` in `ci/tribal-rules.yml`). On the host's OS it claims
+the host's GPU where fpgen recorded it and leaves the canvas unfarbled either
+way: a farbled canvas is a tell a page finds without any database.
+
+### 0048 — another CPU's arithmetic in Skia and Opus (`cpu:identity`)
+
+`skia_utils.cc` and Skia's `opts` tiers, with the whole files in
+`browser/additions/camouwolfskia/`; ported from Camoufox. A software canvas
+reads differently by CPU: Intel's and AMD's `RCPPS`/`RSQRTPS` estimates differ
+in their low bits, and an ARM machine runs Skia's NEON code, which rounds its
+blends and unpremultiplies differently. `cpu:identity` (`intel`, `amd` or
+`arm64`) names the identity's CPU, and `InitializeSkia` tells Skia which one to
+reproduce before `SkGraphics::Init()` picks the tiers:
+
+- another x86 vendor: the AVX2 and SSE estimates are read from that vendor's
+  recorded tables (`SkCpuEstimateTables.h`, generated by
+  `scripts/gen-cpu-estimate-tables.py` from `tests/cpu-estimates/recorded`);
+- `arm64` on an x86 host: the `_neonemu` builds of Skia's AArch64 code, with
+  `SkNeonEmu.h` standing in for `arm_neon.h`;
+- the host's own vendor: the host's instructions.
+
+When the key is present the AVX-512 tier is never taken, so the output follows
+the claim and not the host's generation (`cpu-identity-draws-avx2` in
+`ci/tribal-rules.yml`). Without the key the host's tiers run unchanged. An ARM
+host reproduces nothing; it can claim only `arm64`.
+
+Opus (`browser/additions/camouwolfopus/`) follows Skia's state, set beside it
+in `InitializeSkia`, so the two cannot disagree. Every Opus user that handles
+page content (WebCodecs, MediaRecorder, WebRTC, media playback) runs in the
+renderer, which gets there first. The encoder's PVQ search (`vq_sse2.c`) reads
+its `RCPPS`/`RSQRTPS` from Skia's table. For `arm64`, a new arch level (5)
+runs the kernels Chromium's arm64 build runs: NEON `inner_prod`,
+`dual_inner_prod` and `pitch_xcorr` (`celt_neonemu.c`, with fused
+multiply-adds) and plain C for the rest. Camoufox's MDCT, deemphasis and comb
+filter emulation is not ported, because it reproduced Firefox's arm64 assembly
+and Chromium's arm64 build has none. In arm64 mode, across 76 encode and decode
+settings, the x86 output equals Chromium's arm64 Opus on an Apple Silicon Mac
+byte for byte.
+
+`python3 tests/cpu-estimates/check.py` checks the tables: both vendors' hashes
+over all 2^32 inputs against the recorded CPUs, and the host's own vendor bit
+for bit against its native instructions.

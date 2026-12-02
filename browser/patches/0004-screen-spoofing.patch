@@ -9,11 +9,12 @@ diff --git a/third_party/blink/renderer/core/frame/screen.cc b/third_party/blink
  #include "base/numerics/safe_conversions.h"
  #include "services/network/public/mojom/permissions_policy/permissions_policy_feature.mojom-blink.h"
  #include "third_party/blink/renderer/core/dom/document.h"
-@@ -87,19 +88,36 @@
+@@ -87,15 +88,30 @@
    return true;
  }
  
-+// CAMOUWOLF: read one screen.* key, falling back to the real value.
++// CAMOUWOLF: read one screen.* key, falling back to the real value. Stock's
++// detached-frame answer comes first: a frame whose window is gone reads 0.
 +//
 +// These are separate keys rather than a rect because the launcher fixes the
 +// four of them to a *coherent* set: a real desktop always has
@@ -22,37 +23,42 @@ diff --git a/third_party/blink/renderer/core/frame/screen.cc b/third_party/blink
 +// which is exactly what a stock headless Chromium reports, so the launcher
 +// enforces the inset and this patch just serves what it decided.
  int Screen::height() const {
+   if (!DomWindow())
+     return 0;
 +  if (const auto v = base::CamouwolfConfig::Get().GetInt("screen.height")) {
 +    return *v;
 +  }
-   if (!DomWindow())
-     return 0;
    return GetRect(/*available=*/false).height();
  }
  
  int Screen::width() const {
+   if (!DomWindow())
+     return 0;
 +  if (const auto v = base::CamouwolfConfig::Get().GetInt("screen.width")) {
 +    return *v;
 +  }
-   if (!DomWindow())
-     return 0;
    return GetRect(/*available=*/false).width();
  }
  
- unsigned Screen::colorDepth() const {
+@@ -109,36 +125,60 @@
+   if (!DomWindow()) {
+     return unknown_color_depth;
+   }
 +  if (const auto v = base::CamouwolfConfig::Get().GetUint32("screen.colorDepth")) {
 +    return *v;
 +  }
-   // "If the user agent does not know the color depth or does not want to
-   // return it for privacy considerations, it should return 24."
-   //
-@@ -115,28 +133,46 @@
+   return GetScreenInfo().depth == 0
+              ? unknown_color_depth
+              : base::saturated_cast<unsigned>(GetScreenInfo().depth);
  }
  
  unsigned Screen::pixelDepth() const {
 +  // CAMOUWOLF: Chrome ties pixelDepth to colorDepth, and so does this when only
 +  // colorDepth is configured. The separate key exists for schema parity with
 +  // Camoufox, whose fingerprints carry both; the launcher writes them equal.
++  if (!DomWindow()) {
++    return colorDepth();
++  }
 +  if (const auto v = base::CamouwolfConfig::Get().GetUint32("screen.pixelDepth")) {
 +    return *v;
 +  }
@@ -60,43 +66,47 @@ diff --git a/third_party/blink/renderer/core/frame/screen.cc b/third_party/blink
  }
  
  int Screen::availLeft() const {
+   if (!DomWindow())
+     return 0;
 +  if (const auto v = base::CamouwolfConfig::Get().GetInt("screen.availLeft")) {
 +    return *v;
 +  }
-   if (!DomWindow())
-     return 0;
    return GetRect(/*available=*/true).x();
  }
  
  int Screen::availTop() const {
+   if (!DomWindow())
+     return 0;
 +  if (const auto v = base::CamouwolfConfig::Get().GetInt("screen.availTop")) {
 +    return *v;
 +  }
-   if (!DomWindow())
-     return 0;
    return GetRect(/*available=*/true).y();
  }
  
  int Screen::availHeight() const {
+   if (!DomWindow())
+     return 0;
 +  if (const auto v = base::CamouwolfConfig::Get().GetInt("screen.availHeight")) {
 +    return *v;
 +  }
-   if (!DomWindow())
-     return 0;
    return GetRect(/*available=*/true).height();
  }
  
  int Screen::availWidth() const {
+   if (!DomWindow())
+     return 0;
 +  if (const auto v = base::CamouwolfConfig::Get().GetInt("screen.availWidth")) {
 +    return *v;
 +  }
-   if (!DomWindow())
-     return 0;
    return GetRect(/*available=*/true).width();
-@@ -157,6 +193,15 @@
  }
  
- bool Screen::isExtended() const {
+@@ -163,6 +203,15 @@
+   auto* context = GetExecutionContext();
+   if (!context->IsFeatureEnabled(
+           network::mojom::PermissionsPolicyFeature::kWindowManagement)) {
++    return false;
++  }
 +  // CAMOUWOLF: a multi-monitor claim the identity did not ask for is a mismatch with
 +  // the single screen.* rect above, so this is configurable and defaults false
 +  // whenever any screen.* key is set.
@@ -104,11 +114,9 @@ diff --git a/third_party/blink/renderer/core/frame/screen.cc b/third_party/blink
 +    return *v;
 +  }
 +  if (base::CamouwolfConfig::Get().Has("screen.width")) {
-+    return false;
-+  }
-   if (!DomWindow()) {
      return false;
    }
+ 
 diff --git a/third_party/blink/renderer/core/css/media_values.cc b/third_party/blink/renderer/core/css/media_values.cc
 --- a/third_party/blink/renderer/core/css/media_values.cc
 +++ b/third_party/blink/renderer/core/css/media_values.cc

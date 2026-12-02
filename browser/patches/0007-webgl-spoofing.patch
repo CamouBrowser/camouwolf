@@ -1,7 +1,7 @@
 diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.h b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.h
 --- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.h
 +++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.h
-@@ -1155,6 +1155,12 @@
+@@ -1155,6 +1155,17 @@
    ScriptValue GetWebGLFloatArrayParameter(ScriptState*, GLenum);
    ScriptValue GetWebGLIntArrayParameter(ScriptState*, GLenum);
  
@@ -10,6 +10,11 @@ diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_ba
 +  // WebGL2RenderingContextBase's, which handles the WebGL2-only names itself
 +  // and never reaches the base switch for them.
 +  std::optional<ScriptValue> CamouwolfParameter(ScriptState*, GLenum pname);
++  // CAMOUWOLF: the identity's raw value for pname, or null without one.
++  const base::Value* CamouwolfParameterValue(GLenum pname) const;
++  // CAMOUWOLF: `source` with its built-in limit constants set to the claimed
++  // limits, which is what the shader compiler is handed.
++  String CamouwolfShaderSource(const String& source) const;
 +
    // Clear the backbuffer if it was composited since the last operation.
    // clearMask is set to the bitfield of any clear that would happen anyway at
@@ -30,18 +35,17 @@ diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_ba
  #include <utility>
  
  #include "base/bit_cast.h"
-@@ -38,6 +43,10 @@
+@@ -38,6 +43,9 @@
  #include "base/metrics/histogram_functions.h"
  #include "base/metrics/histogram_macros.h"
  #include "base/notimplemented.h"
 +#include "base/camouwolf_config.h"   // CAMOUWOLF
 +#include "base/strings/string_number_conversions.h"  // CAMOUWOLF
-+#include "base/camouwolf_farble.h"   // CAMOUWOLF
 +#include "base/values.h"  // CAMOUWOLF
  #include "base/numerics/checked_math.h"
  #include "base/strings/stringprintf.h"
  #include "base/synchronization/lock.h"
-@@ -3933,6 +3942,36 @@
+@@ -3933,6 +3941,36 @@
      return false;
    if (disabled_extensions_.Contains(String(tracker->ExtensionName())))
      return false;
@@ -78,7 +82,7 @@ diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_ba
    return true;
  }
  
-@@ -4082,10 +4121,125 @@
+@@ -4082,10 +4120,226 @@
                              webgl_angle_implementation);
  }
  
@@ -96,9 +100,8 @@ diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_ba
 +// JSON null is a configured null: the parameter is one this GPU does not have.
 +// A list becomes the typed array upstream returns for that name — Float32Array
 +// for the float ranges and colours, Int32Array otherwise.
-+std::optional<ScriptValue> WebGLRenderingContextBase::CamouwolfParameter(
-+    ScriptState* script_state,
-+    GLenum pname) {
++const base::Value* WebGLRenderingContextBase::CamouwolfParameterValue(
++    GLenum pname) const {
 +  const base::CamouwolfConfig& kcfg = base::CamouwolfConfig::Get();
 +  const base::DictValue* params = nullptr;
 +  if (IsWebGL2()) {
@@ -107,10 +110,13 @@ diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_ba
 +  if (!params) {
 +    params = kcfg.GetDict("webGl:parameters");
 +  }
-+  if (!params) {
-+    return std::nullopt;
-+  }
-+  const base::Value* v = params->Find(base::NumberToString(pname));
++  return params ? params->Find(base::NumberToString(pname)) : nullptr;
++}
++
++std::optional<ScriptValue> WebGLRenderingContextBase::CamouwolfParameter(
++    ScriptState* script_state,
++    GLenum pname) {
++  const base::Value* v = CamouwolfParameterValue(pname);
 +  if (!v) {
 +    return std::nullopt;
 +  }
@@ -180,6 +186,105 @@ diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_ba
 +  return std::nullopt;
 +}
 +
++namespace {
++
++// CAMOUWOLF: the GLSL ES built-in constants that restate a getParameter()
++// limit, per language version: ESSL 3.00 dropped gl_MaxVaryingVectors and
++// added the rest. gl_MaxDrawBuffers is left alone in ESSL 1.00, where it
++// depends on whether a shader enables EXT_draw_buffers.
++struct CamouwolfShaderConstant {
++  std::string_view name;
++  GLenum pname;
++  int divisor;  // The *_COMPONENTS limits are four components to a vector.
++  bool essl1;
++  bool essl3;
++};
++constexpr auto kCamouwolfShaderConstants = std::to_array<CamouwolfShaderConstant>({
++    {"gl_MaxVertexAttribs", GL_MAX_VERTEX_ATTRIBS, 1, true, true},
++    {"gl_MaxVertexUniformVectors", GL_MAX_VERTEX_UNIFORM_VECTORS, 1, true, true},
++    {"gl_MaxVaryingVectors", GL_MAX_VARYING_VECTORS, 1, true, false},
++    {"gl_MaxVertexTextureImageUnits", GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS, 1, true, true},
++    {"gl_MaxCombinedTextureImageUnits", GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, 1, true, true},
++    {"gl_MaxTextureImageUnits", GL_MAX_TEXTURE_IMAGE_UNITS, 1, true, true},
++    {"gl_MaxFragmentUniformVectors", GL_MAX_FRAGMENT_UNIFORM_VECTORS, 1, true, true},
++    {"gl_MaxDrawBuffers", GL_MAX_DRAW_BUFFERS_EXT, 1, false, true},
++    {"gl_MaxVertexOutputVectors", GL_MAX_VERTEX_OUTPUT_COMPONENTS, 4, false, true},
++    {"gl_MaxFragmentInputVectors", GL_MAX_FRAGMENT_INPUT_COMPONENTS, 4, false, true},
++    {"gl_MinProgramTexelOffset", GL_MIN_PROGRAM_TEXEL_OFFSET, 1, false, true},
++    {"gl_MaxProgramTexelOffset", GL_MAX_PROGRAM_TEXEL_OFFSET, 1, false, true},
++});
++
++bool IsGLSLIdentifierChar(UChar c) {
++  return IsAsciiAlphanumeric(c) || c == '_';
++}
++
++}  // namespace
++
++// CAMOUWOLF: a shader reads its limits from built-in constants as well as
++// getParameter(), and the compiler in the GPU process fills those from the
++// host's GPU, which the process shares with contexts claiming other GPUs. Each
++// use outside a preprocessor line becomes the claimed value, as the compiler
++// folds it anyway; getShaderSource() still returns the page's own text.
++String WebGLRenderingContextBase::CamouwolfShaderSource(
++    const String& source) const {
++  if (!source.contains("gl_M")) {
++    return source;
++  }
++  const wtf_size_t version = source.find("#version");
++  const bool essl3 =
++      version != kNotFound &&
++      source.substr(version, source.find('\n', version) - version)
++          .contains("300");
++  StringBuilder out;
++  bool line_start = true;
++  bool directive = false;
++  for (wtf_size_t i = 0; i < source.length();) {
++    const UChar c = source[i];
++    if (c == '\n') {
++      line_start = true;
++      directive = false;
++    } else if (line_start && c == '#') {
++      directive = true;
++      line_start = false;
++    } else if (c != ' ' && c != '\t') {
++      line_start = false;
++    }
++    if (!IsGLSLIdentifierChar(c)) {
++      out.Append(c);
++      ++i;
++      continue;
++    }
++    wtf_size_t end = i;
++    while (end < source.length() && IsGLSLIdentifierChar(source[end])) {
++      ++end;
++    }
++    const String token = source.substr(i, end - i);
++    i = end;
++    bool replaced = false;
++    if (!directive && token.starts_with("gl_M")) {
++      const std::string name = token.Utf8();
++      for (const CamouwolfShaderConstant& constant : kCamouwolfShaderConstants) {
++        const base::Value* v = constant.name == name &&
++                                       (essl3 ? constant.essl3 : constant.essl1)
++                                   ? CamouwolfParameterValue(constant.pname)
++                                   : nullptr;
++        if (v && v->is_int()) {
++          // Parenthesised so a negative offset stays one operand.
++          out.Append('(');
++          out.AppendNumber(v->GetInt() / constant.divisor);
++          out.Append(')');
++          replaced = true;
++          break;
++        }
++      }
++    }
++    if (!replaced) {
++      out.Append(token);
++    }
++  }
++  return out.ToString();
++}
++
  ScriptValue WebGLRenderingContextBase::getParameter(ScriptState* script_state,
                                                      GLenum pname) {
    if (isContextLost())
@@ -204,7 +309,7 @@ diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_ba
    const int kIntZero = 0;
    switch (pname) {
      case GL_ACTIVE_TEXTURE:
-@@ -4295,6 +4449,19 @@
+@@ -4295,6 +4549,19 @@
        return ScriptValue::CreateNull(script_state->GetIsolate());
      case WebGLDebugRendererInfo::kUnmaskedRendererWebgl:
        if (ExtensionEnabled(kWebGLDebugRendererInfoName)) {
@@ -224,7 +329,7 @@ diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_ba
          return WebGLAny(script_state,
                          String(ContextGL()->GetString(GL_RENDERER)));
        }
-@@ -4304,6 +4471,10 @@
+@@ -4304,6 +4571,10 @@
        return ScriptValue::CreateNull(script_state->GetIsolate());
      case WebGLDebugRendererInfo::kUnmaskedVendorWebgl:
        if (ExtensionEnabled(kWebGLDebugRendererInfoName)) {
@@ -235,7 +340,7 @@ diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_ba
          return WebGLAny(script_state,
                          String(ContextGL()->GetString(GL_VENDOR)));
        }
-@@ -4599,6 +4770,38 @@
+@@ -4599,6 +4870,38 @@
        SynthesizeGLError(GL_INVALID_ENUM, "getShaderPrecisionFormat",
                          "invalid precision type");
        return nullptr;
@@ -274,6 +379,16 @@ diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_ba
    }
  
    GLint range[2] = {0, 0};
+@@ -5561,7 +5864,8 @@
+                                              const String& string) {
+   if (!ValidateWebGLProgramOrShader("shaderSource", shader))
+     return;
+-  String ascii_string = ReplaceNonASCII(string).Result();
++  String ascii_string =
++      CamouwolfShaderSource(ReplaceNonASCII(string).Result());  // CAMOUWOLF
+   shader->SetSource(string);
+   DCHECK(ascii_string.Is8Bit() && ascii_string.ContainsOnlyAsciiOrEmpty());
+   const GLchar* shader_data = base::as_chars(ascii_string.Span8()).data();
 diff --git a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
 --- a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
 +++ b/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc

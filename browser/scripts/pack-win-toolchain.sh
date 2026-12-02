@@ -32,5 +32,7 @@ fi
 
 git clone --depth 1 https://chromium.googlesource.com/chromium/tools/depot_tools.git
 cd "$OUT"
-python "$WORK/depot_tools/win_toolchain/package_from_installed.py" 2026 -w "$SDK_VERSION"
+# With path conversion off, Windows Python would read /tmp/... on the current
+# drive, not Git Bash's /tmp.
+python "$(cygpath -w "$WORK")/depot_tools/win_toolchain/package_from_installed.py" 2026 -w "$SDK_VERSION"
 ls *.zip | sed 's/\.zip$//'
