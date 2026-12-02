@@ -215,8 +215,8 @@ CamouwolfConfig::Cpu CamouwolfConfig::EmulatedCpu() const {
   // The launcher writes only these; anything else is a config no real machine
   // has, and running it as the host would hide that.
   CHECK(*claim == "intel" || *claim == "amd" || *claim == "arm64") << "cpu:identity " << *claim;
-  const Cpu claimed = *claim == "intel" ? Cpu::kIntel : *claim == "amd" ? Cpu::kAmd : Cpu::kArm64;
 #if defined(ARCH_CPU_X86_FAMILY)
+  const Cpu claimed = *claim == "intel" ? Cpu::kIntel : *claim == "amd" ? Cpu::kAmd : Cpu::kArm64;
   static const Cpu host = [] {
     const std::string vendor = base::CPU().vendor_name();
     return vendor == "GenuineIntel" ? Cpu::kIntel : vendor == "AuthenticAMD" ? Cpu::kAmd : Cpu::kHost;
