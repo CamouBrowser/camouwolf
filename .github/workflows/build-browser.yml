@@ -45,7 +45,9 @@ env:
   PYTHON_VERSION: "3.12"
   CAMOUWOLF_BUILD_DIR: ${{ github.workspace }}/.camouwolf-build
   # A hosted runner has a fraction of the disk build.sh asks a workstation for.
-  CAMOUWOLF_START_FREE_GB: "45"
+  # build.sh checks this after each job's sync, and a finished out/ is ~14G; a
+  # Windows sync leaves ~20G less than a Linux one (its toolchain).
+  CAMOUWOLF_START_FREE_GB: "30"
   CAMOUWOLF_MIN_FREE_GB: "4"
 
 jobs:
