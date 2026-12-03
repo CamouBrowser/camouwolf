@@ -62,10 +62,10 @@ runs:
       # (CAMOUWOLF_START_FREE_GB) leaves, up to 16G.
       run: |
         avail=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
-        swap=$(( avail - ${CAMOUWOLF_START_FREE_GB:-45} - 1 ))
+        swap=$(( avail - ${CAMOUWOLF_START_FREE_GB:-30} - 1 ))
         if [ "$swap" -gt 16 ]; then swap=16; fi
         if [ "$swap" -lt 4 ]; then
-          echo "::error::${avail}G free; the build needs ${CAMOUWOLF_START_FREE_GB:-45}G and the swap at least 4G"
+          echo "::error::${avail}G free; the build needs ${CAMOUWOLF_START_FREE_GB:-30}G and the swap at least 4G"
           exit 1
         fi
         sudo fallocate -l "${swap}G" /mnt/swapfile

@@ -72,7 +72,7 @@ runs:
         [ -n "$KEY" ] || { echo "::error::the CAMOUWOLF_TOOLCHAIN_KEY secret is not set"; exit 1; }
         enc="$(ls /mnt/camouwolf/toolchain-enc/*.enc)"
         plain="/mnt/camouwolf/$(basename "$enc" .enc)"
-        openssl enc -d -aes-256-cbc -pbkdf2 -pass env:KEY -in "$enc" -out "$plain"
+        openssl enc -d -aes-256-cbc -pbkdf2 -pass env:KEY -in "$enc" -out "$plain" && rm "$enc"
         if [ "$TARGET" = windows ]; then
           echo "CAMOUWOLF_WIN_TOOLCHAIN_ZIP=$plain" >> "$GITHUB_ENV"
         else
@@ -83,7 +83,11 @@ runs:
     - name: Sync Chromium and apply the series
       if: inputs.finished != 'true'
       shell: bash
-      run: python3 -m ci.run_prepare --target "${{ inputs.target }}" --arch "${{ inputs.arch }}"
+      # The sync unpacks the Windows toolchain zip into vs_files, and the build
+      # does not read the 3.5G zip again.
+      run: |
+        python3 -m ci.run_prepare --target "${{ inputs.target }}" --arch "${{ inputs.arch }}"
+        rm -f "${CAMOUWOLF_WIN_TOOLCHAIN_ZIP:-}"
 
     - name: Restore the previous job's out/
       if: inputs.finished != 'true' && inputs.first != 'true'
