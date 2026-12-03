@@ -46,9 +46,11 @@ runs:
     - name: Install dependencies
       shell: bash
       # zstd: the out/ directory travels between jobs as a .tar.zst.
+      # libfuse2t64: a Windows build mounts its toolchain through Chromium's
+      # ciopfs, which links libfuse.so.2.
       run: |
         sudo apt-get update
-        sudo apt-get install -y zstd
+        sudo apt-get install -y zstd libfuse2t64
         python3 -m pip install -q -r ci/requirements.txt
         sudo mkdir -p /mnt/camouwolf && sudo chown "$USER" /mnt/camouwolf
 
