@@ -439,9 +439,12 @@ def test_stamp_writes_both_packages(tmp_path: Path) -> None:
     (tmp_path / "typescript").mkdir()
     (tmp_path / "python" / "pyproject.toml").write_text('[tool.poetry]\nname = "camouwolf"\nversion = "0.1.0"\n')
     (tmp_path / "typescript" / "package.json").write_text('{\n  "name": "camouwolf",\n  "version": "0.1.0"\n}\n')
+    (tmp_path / "typescript" / "src").mkdir()
+    (tmp_path / "typescript" / "src" / "__version__.ts").write_text('export const LIBRARY_VERSION = "0.1.0";\n')
     release.stamp("0.1.0.dev3", "0.1.0-dev.3", tmp_path)
     assert 'version = "0.1.0.dev3"' in (tmp_path / "python" / "pyproject.toml").read_text()
     assert json.loads((tmp_path / "typescript" / "package.json").read_text())["version"] == "0.1.0-dev.3"
+    assert '"0.1.0-dev.3"' in (tmp_path / "typescript" / "src" / "__version__.ts").read_text()
 
 
 def test_browser_tag() -> None:

@@ -21,8 +21,8 @@ Two channels:
   stable      X.Y.Z exactly. Refused if either registry already has it: a
               registry version is immutable, so the fix is a version bump.
 
-Nothing has been published yet, so both registries answer "no such package";
-that is read as an empty version list, not as an error.
+A registry that answers "no such package" is read as an empty version list,
+not as an error.
 
 Commands (each prints `key=value` lines and writes them to $GITHUB_OUTPUT):
     python3 -m ci.release check
@@ -195,18 +195,16 @@ def cmd_lib_plan(args: argparse.Namespace) -> int:
 
 def stamp(py_version: str, npm_version: str, root: Path = REPO_ROOT) -> None:
     """Write the planned versions into the working copy the packages are built from."""
-    pyproject = root / "python" / "pyproject.toml"
-    text = pyproject.read_text(encoding="utf-8")
-    new, count = re.subn(r'(?m)^version = "[^"]+"$', f'version = "{py_version}"', text, count=1)
-    if count != 1:
-        raise SystemExit("python/pyproject.toml has no `version = \"...\"` line to stamp")
-    pyproject.write_text(new, encoding="utf-8")
-    package = root / "typescript" / "package.json"
-    text = package.read_text(encoding="utf-8")
-    new, count = re.subn(r'(?m)^(\s*"version":\s*)"[^"]+"', lambda m: f'{m.group(1)}"{npm_version}"', text, count=1)
-    if count != 1:
-        raise SystemExit("typescript/package.json has no \"version\" field to stamp")
-    package.write_text(new, encoding="utf-8")
+    for rel, pattern, version in (
+        ("python/pyproject.toml", r'(?m)^(version = )"[^"]+"$', py_version),
+        ("typescript/package.json", r'(?m)^(\s*"version":\s*)"[^"]+"', npm_version),
+        ("typescript/src/__version__.ts", r'(?m)^(export const LIBRARY_VERSION = )"[^"]+"', npm_version),
+    ):
+        path = root / rel
+        new, count = re.subn(pattern, lambda m: f'{m.group(1)}"{version}"', path.read_text(encoding="utf-8"), count=1)
+        if count != 1:
+            raise SystemExit(f"{rel} has no version to stamp")
+        path.write_text(new, encoding="utf-8")
 
 
 def cmd_stamp(args: argparse.Namespace) -> int:
