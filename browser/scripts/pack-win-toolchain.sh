@@ -30,6 +30,12 @@ fi
 # package_from_installed.py refuses an SDK without its debuggers (dbghelp.dll).
 [ -d "/c/Program Files (x86)/Windows Kits/10/Debuggers/x64" ] || { echo "!! the Windows SDK debuggers are not installed" >&2; exit 1; }
 
+# The packer takes exactly one MSVC toolset and one redist, and the hosted image
+# has several; Chromium builds with the newest (its build/vs_toolchain.py).
+for msvc in "/c/Program Files/Microsoft Visual Studio/18/"*/VC/{Tools,Redist}/MSVC; do
+  ls -d "$msvc"/14.*.* | sort -V | head -n -1 | while read -r old; do mv "$old" "$msvc/older-${old##*/}"; done
+done
+
 git clone --depth 1 https://chromium.googlesource.com/chromium/tools/depot_tools.git
 cd "$OUT"
 # With path conversion off, Windows Python would read /tmp/... on the current

@@ -25,6 +25,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { asPep440 } from "./pep440.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
@@ -36,8 +37,6 @@ const pyproject = readFileSync(
 	"utf8",
 );
 const pyVersion = pyproject.match(/^version\s*=\s*"([^"]+)"/m)?.[1];
-// One release, spelled for each registry: npm's 0.5.8-beta.2 is PyPI's 0.5.8b2.
-const asPep440 = (v) => v.replace(/-beta\.(\d+)$/, "b$1");
 if (pyVersion !== asPep440(pkg.version)) {
 	problems.push(
 		`package.json version ${pkg.version} != python/pyproject.toml ${pyVersion}`,
