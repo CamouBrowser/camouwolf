@@ -4,7 +4,7 @@ build-backend = "poetry.core.masonry.api"
 
 [tool.poetry]
 name = "camouwolf"
-version = "0.1.0"
+version = "0.2.0"
 description = "Wrapper around Playwright to help launch Camouwolf"
 # Camouwolf's launcher is derived from the Camoufox Python launcher (MIT, daijro
 # and the Camoufox contributors); see LICENSE.
