@@ -19,9 +19,10 @@ rules. Edit them here.
 
 ## Before you write a function
 
-Search for an existing implementation first: `python/src/camouwolf/`,
-`typescript/src/`, `ci/`, `browser/scripts/`, `scripts/` and
-`browser/additions/`. If something close exists, extend it. Duplicated logic is
+Search for an existing implementation first: `ci/`, `browser/scripts/`,
+`scripts/`, `browser/additions/`, and the launcher in
+[camoucore](https://github.com/CamouBrowser/camoucore) (`python/camouwolf/src`,
+`typescript/camouwolf/src`). If something close exists, extend it. Duplicated logic is
 a serious defect here: the copies drift, and a fingerprint built from two
 drifting copies is detectable.
 
@@ -36,7 +37,7 @@ drifting copies is detectable.
   answer, and in an anti-detect browser a silent wrong answer is a fingerprint.
 - **Check real data before inventing a value.** Every spoofed value must be
   something a real device reports. Take it from the recorded distributions
-  (fpgen, `python/src/camouwolf/`), not from memory.
+  (fpgen, the launcher in camoucore), not from memory.
 - **Every config key has three ends**: a patch that reads it, an entry in
   `browser/settings/properties.json`, and a launcher that writes it. A key
   missing one end fails silently; `python3 scripts/check-config-keys.py` checks
@@ -91,8 +92,9 @@ environment variables, so there is no injected JavaScript for a page to find.
 | `browser/bundle/` | Per-OS fontconfig and fonts shipped beside the binary. |
 | `browser/scripts/` | `build.sh`, `fetch-sources.sh` (a mirror of only the files the series touches), `mkpatch.py`, `apply-patches.sh`, `generate-branding.py`. |
 | `scripts/` | Patch checkers (`check-*.py`), `build-camouwolf-incremental.sh`, `release-camouwolf.sh` (packaging). |
-| `python/` | The `camouwolf` PyPI package, the reference launcher: draws an identity with fpgen, checks it for coherence, launches the binary through Playwright. |
-| `typescript/` | The `camouwolf` npm package, a port of the Python launcher. |
+| `pyproject.toml`, `camouwolf/`, `camouwolf_pin/` | The `camouwolf` PyPI package: a release wrapper over camoucore's launcher, `camoucore.camouwolf` (it draws an identity with fpgen, checks it for coherence, launches the binary through Playwright). One stub per public module, an exact camoucore pin, and `camouwolf_pin/browser-pin.json`. No launcher code: `ci/check_no_driver.py` fails on any. |
+| `npm/` | The `camouwolf` npm package, the same wrapper over `camoucore/camouwolf`. |
+| `ci/driver-ref` | When present, the camoucore git ref CI installs instead of the pinned release; the release refuses while it is set. |
 | `tests/` | `build-tester/` (what a page reads against what was claimed), `native/` (settled decisions, leaks, crash recovery), `playwright/` (Camouwolf's own Playwright tests). |
 | `ci/` | The test pipeline; [`ci/README.md`](ci/README.md). |
 | `docs/` | Patch notes and measurement records. |
@@ -134,8 +136,8 @@ Actions. Branch protection requires one check, **`All tests passed`**.
 |---|---|
 | A patch, `browser/additions/`, `properties.json` | `python3 -m ci.run_patch_guards`, then against a build: `python3 -m ci.run_build_tester --binary <camouwolf>` |
 | Automation behaviour | `python3 -m ci.run_playwright --binary <camouwolf> --only <path or node id>` |
-| `python/` | `python3 -m ci.run_pythonlib` |
-| `typescript/` | `python3 -m ci.run_typescript` (Node 22.15 or newer) |
+| The launcher | Change it in camoucore. To test this repository against an unreleased camoucore, put its commit in `ci/driver-ref` |
+| The wrapper | `python3 -m ci.driver --venv .venv --npm-dir .npm`, then `python3 ci/check_wrapper.py --npm-dir .npm` from outside the checkout |
 | `ci/` itself, a workflow | `python3 -m pytest ci/tests -q` and `python3 -m ci.run_native --subset rules` |
 
 The stealth scan (`ci/run_sundial.py`) reports a grade and counts, never the
@@ -145,7 +147,7 @@ individual vectors.
 
 # Using Camouwolf
 
-[`python/README.md`](python/README.md) is the reference for every launch
+[camoucore's camouwolf docs](https://github.com/CamouBrowser/camoucore/blob/main/python/camouwolf/docs/README.md) are the reference for every launch
 option; the TypeScript launcher takes the same options in camelCase.
 
 - **Do not set identity values by hand.** The identity is drawn as a whole; a

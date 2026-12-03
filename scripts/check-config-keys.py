@@ -10,13 +10,13 @@ is stock. This script joins the three places a key lives:
   READ      keys the C++ reads through CamouwolfConfig, in browser/patches
             (added lines only) and browser/additions
   SCHEMA    browser/settings/properties.json, the list the launcher validates a
-            config against; python/src/camouwolf/data/properties.json must be
-            byte-identical to it. An entry marked "carriedBy": "launcher" is
+            config against; the launcher's data/properties.json (in the
+            installed camoucore.camouwolf) must be byte-identical to it. An entry marked "carriedBy": "launcher" is
             not a browser key: the launcher turns it into a switch or a context
             option.
-  WRITTEN   keys the launcher names: python/src/camouwolf/{fpgen.yml,
-            clienthints.py, fingerprints.py, utils.py, webgl.py} and the
-            installed camoucore's locales.py
+  WRITTEN   keys the launcher names: the installed camoucore.camouwolf's
+            {fpgen.yml, clienthints.py, fingerprints.py, utils.py, webgl.py}
+            and camoucore's locales.py
 
 and fails on:
 
@@ -37,7 +37,6 @@ Run:  python3 scripts/check-config-keys.py [--list]
 from __future__ import annotations
 
 import ast
-import importlib.util
 import json
 import pathlib
 import re
@@ -45,21 +44,17 @@ import sys
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
 BROWSER = REPO / "browser"
-LAUNCHER = REPO / "python" / "src" / "camouwolf"
 SCHEMA = BROWSER / "settings" / "properties.json"
+
+
+sys.path.insert(0, str(REPO))
+from ci.launcher_data import core_dir, launcher_dir  # noqa: E402
+
+LAUNCHER = launcher_dir()
 SCHEMA_COPY = LAUNCHER / "data" / "properties.json"
-
-def _core() -> pathlib.Path:
-    """The launcher core's package directory. The locale keys are written there."""
-    spec = importlib.util.find_spec("camoucore")
-    if spec is None or spec.origin is None:
-        sys.exit("camoucore is not installed: pip install the python/ launcher first")
-    return pathlib.Path(spec.origin).parent
-
-
 LAUNCHER_FILES = [
     *(LAUNCHER / name for name in ("fpgen.yml", "clienthints.py", "fingerprints.py", "utils.py", "webgl.py")),
-    _core() / "locales.py",
+    core_dir() / "locales.py",
 ]
 
 # Keys the launcher uses between its own modules and removes before the config
@@ -191,7 +186,7 @@ def main() -> int:
     if SCHEMA.read_bytes() != SCHEMA_COPY.read_bytes():
         problems.append((
             "the two properties.json copies differ",
-            [f"{SCHEMA.relative_to(REPO)} != {SCHEMA_COPY.relative_to(REPO)}",
+            [f"{SCHEMA.relative_to(REPO)} != camoucore.camouwolf data/properties.json",
              "The launcher validates against its copy and the build ships the other."],
         ))
 

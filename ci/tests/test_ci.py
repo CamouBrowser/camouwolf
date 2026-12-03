@@ -19,7 +19,7 @@ import pytest
 import yaml
 
 from ci import _pytest as pytest_helpers
-from ci import release, results, run_build, run_build_tester, run_install, run_playwright, summarize, targets, versions
+from ci import launcher_data, release, results, run_build, run_build_tester, run_install, run_playwright, summarize, targets, versions
 from ci._util import BINARY_ENV, REPO_ROOT, binary_from, read_upstream_sh
 from ci.pw_camouwolf_plugin import load_skiplist, merge_launch, parse_shard, shard_of, skip_reason
 from ci.run_prepare import is_transient
@@ -177,8 +177,9 @@ def test_suite_never_runs_ahead_of_the_browser() -> None:
 
 
 def test_suite_respects_the_launchers_playwright_ceiling() -> None:
-    ceiling = re.search(r'playwright = "<(\d+)\.(\d+)"', (REPO_ROOT / "python" / "pyproject.toml").read_text())
-    assert ceiling
+    peer = json.loads((REPO_ROOT / "npm" / "package.json").read_text())["peerDependencies"]["playwright-core"]
+    ceiling = re.fullmatch(r"<(\d+)\.(\d+)", peer)
+    assert ceiling, peer
     tag = versions.resolve(browser_version="999.0.0.0")["playwright_tag"]
     assert tuple(int(x) for x in tag.lstrip("v").split(".")[:2]) < (int(ceiling.group(1)), int(ceiling.group(2)))
 
@@ -218,12 +219,12 @@ def test_a_failure_is_never_upgraded_within_a_gate() -> None:
 
 
 def test_summary_fails_on_a_missing_required_suite(tmp_path: Path) -> None:
-    results.GateResult(gate="pythonlib").finish(results.PASS).save(tmp_path)
-    code = summarize.main(["--results-dir", str(tmp_path), "--require", "pythonlib", "playwright",
+    results.GateResult(gate="patch_guards").finish(results.PASS).save(tmp_path)
+    code = summarize.main(["--results-dir", str(tmp_path), "--require", "patch_guards", "playwright",
                            "--markdown", str(tmp_path / "s.md"), "--out", str(tmp_path / "s.json")])
     assert code == 1
     assert "playwright" in (tmp_path / "s.md").read_text()
-    assert summarize.main(["--results-dir", str(tmp_path), "--require", "pythonlib",
+    assert summarize.main(["--results-dir", str(tmp_path), "--require", "patch_guards",
                            "--markdown", str(tmp_path / "s.md"), "--out", str(tmp_path / "s.json")]) == 0
 
 
@@ -336,8 +337,8 @@ def test_build_tester_flatten() -> None:
 def test_every_target_the_launchers_fetch_is_built_as_camoufox_releases() -> None:
     import ast
 
-    # Read from the source: ci's tests run without the launcher installed.
-    pkgman = ast.parse((REPO_ROOT / "python" / "src" / "camouwolf" / "pkgman.py").read_text())
+    # Read from the installed launcher's source (python3 -m ci.driver).
+    pkgman = ast.parse((launcher_data.launcher_dir() / "pkgman.py").read_text())
     node = next(n for n in ast.walk(pkgman) if isinstance(n, ast.AnnAssign) and getattr(n.target, "id", "") == "OS_ARCH_MATRIX")
     OS_ARCH_MATRIX = ast.literal_eval(node.value)
     # camoufox releases every launcher arch but Linux i686, which Chromium dropped.
@@ -434,17 +435,53 @@ def test_stable_refuses_a_published_version() -> None:
         release.plan_stable("0.1", [], [])
 
 
-def test_stamp_writes_both_packages(tmp_path: Path) -> None:
-    (tmp_path / "python").mkdir()
-    (tmp_path / "typescript").mkdir()
-    (tmp_path / "python" / "pyproject.toml").write_text('[tool.poetry]\nname = "camouwolf"\nversion = "0.1.0"\n')
-    (tmp_path / "typescript" / "package.json").write_text('{\n  "name": "camouwolf",\n  "version": "0.1.0"\n}\n')
-    (tmp_path / "typescript" / "src").mkdir()
-    (tmp_path / "typescript" / "src" / "__version__.ts").write_text('export const LIBRARY_VERSION = "0.1.0";\n')
-    release.stamp("0.1.0.dev3", "0.1.0-dev.3", tmp_path)
-    assert 'version = "0.1.0.dev3"' in (tmp_path / "python" / "pyproject.toml").read_text()
-    assert json.loads((tmp_path / "typescript" / "package.json").read_text())["version"] == "0.1.0-dev.3"
-    assert '"0.1.0-dev.3"' in (tmp_path / "typescript" / "src" / "__version__.ts").read_text()
+def _wrapper_tree(root: Path, py_pin: str = "==0.6.4", npm_pin: str = "0.6.4") -> Path:
+    """A copy of the wrapper's manifests and pins, to stamp and check."""
+    (root / "npm" / "camouwolf_pin").mkdir(parents=True)
+    (root / "camouwolf_pin").mkdir()
+    (root / "ci").mkdir()
+    (root / "pyproject.toml").write_text(
+        f'[project]\nname = "camouwolf"\nversion = "0.1.0"\ndependencies = [\n    "camoucore{py_pin}",\n]\n'
+        f'[project.optional-dependencies]\ngeoip = [\n    "camoucore[geoip]{py_pin}",\n]\n'
+        '[project.scripts]\ncamouwolf = "camoucore.camouwolf.__main__:cli"\n')
+    (root / "npm" / "package.json").write_text(json.dumps({
+        "name": "camouwolf", "version": "0.1.0", "dependencies": {"camoucore": npm_pin},
+        "peerDependencies": {"playwright-core": "<1.63"}}, indent=2) + "\n")
+    for rel in release.PIN_PATHS:
+        (root / rel).write_text("{}\n")
+    return root
+
+
+def test_stamp_writes_both_packages_and_both_pins(tmp_path: Path) -> None:
+    root = _wrapper_tree(tmp_path)
+    release.stamp("0.1.0.dev3", "0.1.0-dev.3", "v158.0.8127.36-alpha.2", root)
+    assert 'version = "0.1.0.dev3"' in (root / "pyproject.toml").read_text()
+    assert json.loads((root / "npm" / "package.json").read_text())["version"] == "0.1.0-dev.3"
+    pins = {(root / rel).read_text() for rel in release.PIN_PATHS}
+    assert len(pins) == 1
+    assert json.loads(pins.pop()) == {"tag": "v158.0.8127.36-alpha.2", "repo": "CamouBrowser/camouwolf",
+                                      "repo_name": "Official", "version": "158.0.8127.36", "build": "alpha.2"}
+    assert release.driver_version(root) == "0.6.4"
+
+
+def test_the_camoucore_pins_are_one_exact_version(tmp_path: Path) -> None:
+    assert release.driver_version(_wrapper_tree(tmp_path / "a")) == "0.6.4"
+    with pytest.raises(ValueError, match="pin one version"):
+        release.driver_version(_wrapper_tree(tmp_path / "b", npm_pin="0.6.3"))
+    with pytest.raises(ValueError, match="only ==X.Y.Z"):
+        release.driver_version(_wrapper_tree(tmp_path / "c", py_pin=">=0.6.4"))
+    root = _wrapper_tree(tmp_path / "d")
+    (root / release.PIN_PATHS[0]).write_text('{"tag": "x"}\n')
+    with pytest.raises(ValueError, match="one pin"):
+        release.driver_version(root)
+
+
+def test_no_wrapper_ships_while_ci_tested_another_camoucore(tmp_path: Path) -> None:
+    root = _wrapper_tree(tmp_path)
+    assert release.wrapper_blocker(root, published=lambda version: []) is None
+    assert "not published on npm" in release.wrapper_blocker(root, published=lambda version: ["npm"])
+    (root / "ci" / "driver-ref").write_text("# a comment\nabc123\n")
+    assert "ci/driver-ref names camoucore abc123" in release.wrapper_blocker(root, published=lambda version: [])
 
 
 def test_browser_tag() -> None:

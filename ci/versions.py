@@ -9,7 +9,7 @@ Called by every entry point, so every run agrees on what "the tests" means:
                     and the same resolution runs against that instead.
 
 Suite selection is "newest released tag whose pinned Chromium is not ahead of
-ours, and which is below the Playwright ceiling in python/pyproject.toml".
+ours, and which is below the Playwright ceiling in npm/package.json".
 Playwright pins a Chromium a few milestones ahead of stable, so requiring an
 exact match would mean no suite at all for most of a release cycle; taking a
 newer suite than the browser would mean testing against a CDP contract this
@@ -42,8 +42,10 @@ from ._util import (
 
 BROWSERS_JSON = "https://raw.githubusercontent.com/microsoft/playwright/{ref}/packages/playwright-core/browsers.json"
 TAGS_API = "https://api.github.com/repos/microsoft/playwright-python/tags?per_page=100"
-PYPROJECT = "python/pyproject.toml"
-_CEILING = re.compile(r'^playwright\s*=\s*"<\s*([0-9][0-9.]*)"', re.M)
+# The wrapper's playwright-core peer range, which ci/check_wrapper.py holds equal
+# to camoucore's (and camoucore holds equal to its Python `playwright` cap).
+CEILING_FILE = "npm/package.json"
+_CEILING = re.compile(r'^<\s*([0-9][0-9.]*)$')
 
 # Consulted only when the network is unavailable or GitHub is rate-limiting an
 # unauthenticated runner. Deliberately short: it is a floor, not a source of
@@ -102,20 +104,20 @@ def pins(limit: int = 10) -> List[Tuple[str, str]]:
 
 
 def client_ceiling() -> Optional[Tuple[int, int, int]]:
-    """The Playwright version the Python launcher refuses to go to, or None if unpinned.
+    """The Playwright version the launcher refuses to go to, or None if unpinned.
 
-    `camouwolf.server` imports `playwright._impl._driver`, a private API with no
-    compatibility guarantee, and `camouwolf.switches` restates the switches of
-    Playwright's Chromium launch, which every Playwright minor is free to
-    change. The Python launcher pins a ceiling for that reason, and a suite run above it
+    camoucore.camouwolf.server imports `playwright._impl._driver`, a private API
+    with no compatibility guarantee, and camoucore.camouwolf.switches restates the
+    switches of Playwright's Chromium launch, which every Playwright minor is free
+    to change. The launcher pins a ceiling for that reason, and a suite run above it
     would be testing the browser against a client its own package will not
     install -- a green run that proves nothing a user can reproduce.
     """
     try:
-        text = (REPO_ROOT / PYPROJECT).read_text(encoding="utf-8")
-    except OSError:
+        peers = json.loads((REPO_ROOT / CEILING_FILE).read_text(encoding="utf-8")).get("peerDependencies", {})
+    except (OSError, ValueError):
         return None
-    found = _CEILING.search(text)
+    found = _CEILING.match(peers.get("playwright-core", "").strip())
     if not found:
         return None
     try:
@@ -147,7 +149,7 @@ def resolve(
         # Newest suite that is not ahead of the browser we are testing.
         eligible = [(t, f) for t, f in available if major(f) <= ours]
 
-        # ... and not above the client ceiling the Python launcher pins. Dropping this
+        # ... and not above the client ceiling the launcher pins. Dropping this
         # filter does not fail loudly: the suite installs a client the shipped
         # package forbids, and whatever the driver changed in between reads as a
         # browser bug.
@@ -157,14 +159,14 @@ def resolve(
             if allowed and allowed != eligible:
                 dropped = sorted({t for t, _ in eligible} - {t for t, _ in allowed})
                 log(
-                    f"ignoring {', '.join(dropped)}: at or above the Python launcher's "
-                    f"playwright ceiling ({PYPROJECT})"
+                    f"ignoring {', '.join(dropped)}: at or above the launcher's "
+                    f"playwright ceiling ({CEILING_FILE})"
                 )
                 eligible = allowed
             elif not allowed:
                 log(
-                    f"every suite not ahead of Chromium {ours} is at or above the Python launcher's "
-                    f"playwright ceiling; testing above it. Bump the ceiling in {PYPROJECT} "
+                    f"every suite not ahead of Chromium {ours} is at or above the launcher's "
+                    f"playwright ceiling; testing above it. Bump the ceiling in {CEILING_FILE} "
                     "or expect protocol noise.",
                     level="WARN",
                 )
