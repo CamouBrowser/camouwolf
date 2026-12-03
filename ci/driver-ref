@@ -4,4 +4,4 @@
 # 2 (CamouBrowser/camoucore#14), which ships with the alpha.2 browser. This is
 # #14 on camoucore main at version 0.6.4. Delete this file once 0.6.4 is on
 # PyPI and npm; ci.release refuses a wrapper release while it is here.
-b77b4d7a98fd815f93095dc37a3dd1a524cf4f26
+59f94ee82d70040cd6ab91e7e1c07c5b1a7178f2
