@@ -5,6 +5,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { asPep440 } from "../scripts/pep440.mjs";
 import { LIBRARY_VERSION } from "../src/__version__.js";
 import { FRAME_ORIGIN, VIEWPORT } from "../src/_humanize_playwright.js";
 import { FILL_NEEDS_CLICK } from "../src/driver_defaults.js";
@@ -24,6 +25,12 @@ describe("package.json tracks pyproject.toml", () => {
 		const version = pyproject.match(/^version = "([^"]+)"/m)?.[1];
 		expect(pkg.version).toBe(version);
 		expect(LIBRARY_VERSION).toBe(version);
+	});
+
+	it("matches a stamped prerelease to its PyPI spelling", () => {
+		// ci/release.py stamps X.Y.Z-dev.N into package.json and X.Y.Z.devN into pyproject.toml.
+		expect(asPep440("0.2.0-dev.1")).toBe("0.2.0.dev1");
+		expect(asPep440("0.2.0")).toBe("0.2.0");
 	});
 
 	it("caps playwright-core where pyproject caps playwright", () => {
