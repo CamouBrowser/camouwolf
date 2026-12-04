@@ -203,6 +203,57 @@ def check_banned() -> list[str]:
     return problems
 
 
+# Headers that exist only on POSIX: included on Windows they fail the compile.
+POSIX_ONLY_INCLUDE = re.compile(
+    r'^\s*#include\s+[<"](base/file_descriptor_store\.h|base/posix/[^">]+|'
+    r'sys/mman\.h|unistd\.h)[">]'
+)
+POSIX_GUARD = re.compile(
+    r"^\s*#\s*if.*BUILDFLAG\(IS_(POSIX|LINUX|CHROMEOS|MAC|APPLE|ANDROID|FUCHSIA)\)"
+)
+
+
+def unguarded_posix_includes(lines: list[tuple[bool, str]]) -> list[str]:
+    """Added POSIX-only includes with no platform #if open above them.
+
+    `lines` is one hunk's new side, or a whole file, as (added, text).
+    """
+    stack: list[bool] = []
+    out = []
+    for added, line in lines:
+        if re.match(r"^\s*#\s*if", line):
+            stack.append(bool(POSIX_GUARD.match(line)))
+        elif re.match(r"^\s*#\s*endif", line) and stack:
+            stack.pop()
+        elif added and POSIX_ONLY_INCLUDE.match(line) and not any(stack):
+            out.append(line.strip())
+    return out
+
+
+def check_platform_includes() -> list[str]:
+    problems = []
+    for patch in sorted(PATCHES.glob("*.patch")):
+        hunk: list[tuple[bool, str]] = []
+        for line in patch.read_text().splitlines() + ["@@"]:
+            if line.startswith(("@@", "diff --git")):
+                problems += [
+                    f"{patch.name}: `{i}` outside a POSIX #if"
+                    for i in unguarded_posix_includes(hunk)
+                ]
+                hunk = []
+            elif line.startswith(("+", " ")) and not line.startswith("+++"):
+                hunk.append((line[0] == "+", line[1:]))
+    if ADDITIONS.is_dir():
+        for src in sorted(ADDITIONS.rglob("*")):
+            if src.suffix in {".h", ".cc", ".cpp"}:
+                lines = [(True, line) for line in src.read_text().splitlines()]
+                problems += [
+                    f"{src.relative_to(REPO)}: `{i}` outside a POSIX #if"
+                    for i in unguarded_posix_includes(lines)
+                ]
+    return problems
+
+
 # ---------------------------------------------------------------------------
 # 2. added includes resolve
 # ---------------------------------------------------------------------------
@@ -575,7 +626,7 @@ def main() -> int:
     version = pinned_version()
     print(f"== patch API check vs Chromium {version}\n")
 
-    banned = check_banned()
+    banned = check_banned() + check_platform_includes()
     print(f"-- banned spellings ({len(BANNED)} rules)")
     if banned:
         for problem in banned:

@@ -539,6 +539,25 @@ def test_a_native_128_bit_integer_is_flagged(monkeypatch: pytest.MonkeyPatch, li
     assert apis.check_banned()
 
 
+@pytest.mark.parametrize(
+    ("hunk", "flagged"),
+    [
+        (' #include "base/feature_list.h"\n+#include "base/file_descriptor_store.h"\n', True),
+        ('+#if BUILDFLAG(IS_WIN)\n+#include <unistd.h>\n+#endif\n', True),
+        ('+#if BUILDFLAG(IS_LINUX)\n+#include "base/file_descriptor_store.h"\n+#endif\n', False),
+        (' #if BUILDFLAG(IS_MAC)\n+#include <unistd.h>\n #endif\n', False),
+    ],
+)
+def test_a_posix_only_include_needs_a_platform_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hunk: str, flagged: bool
+) -> None:
+    apis = _patch_apis()
+    (tmp_path / "x.patch").write_text(f"diff --git a/x.cc b/x.cc\n--- a/x.cc\n+++ b/x.cc\n@@ -1,2 +1,3 @@\n{hunk}")
+    monkeypatch.setattr(apis, "PATCHES", tmp_path)
+    monkeypatch.setattr(apis, "ADDITIONS", tmp_path / "none")
+    assert bool(apis.check_platform_includes()) is flagged
+
+
 @pytest.mark.parametrize("code", [429, 503])
 def test_a_throttled_include_lookup_is_never_read_as_missing(monkeypatch: pytest.MonkeyPatch, code: int) -> None:
     import urllib.error
