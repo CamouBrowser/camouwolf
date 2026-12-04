@@ -22,6 +22,8 @@
 #include "base/camouwolf/camouwolf_ucrt_atan2_tables.h"
 #include "base/camouwolf/camouwolf_ucrt_pow_tables.h"
 #include "build/build_config.h"
+// absl::uint128: a 32-bit target (Windows i686) has no native 128-bit integer.
+#include "third_party/abseil-cpp/absl/numeric/int128.h"
 
 // Every explicit fma() below must map to a single fused op and every other
 // * and +/- must stay separately rounded, or the transcription stops being
@@ -167,15 +169,15 @@ inline int reduce_large(double a, double *hi, double *lo){
     unsigned em = (unsigned)(e & 7);
 
     /* 192-bit product signif * (w0:w1:w2) -> r8(lo), r9(mid), r10(hi) */
-    __uint128_t p0 = (__uint128_t)signif * w0;
+    absl::uint128 p0 = (absl::uint128)signif * w0;
     uint64_t r8  = (uint64_t)p0;
     uint64_t hiacc = (uint64_t)(p0 >> 64);
-    __uint128_t p1 = (__uint128_t)signif * w1;
+    absl::uint128 p1 = (absl::uint128)signif * w1;
     uint64_t lo1 = (uint64_t)p1, hi1 = (uint64_t)(p1 >> 64);
-    __uint128_t s = (__uint128_t)lo1 + hiacc;            /* add + adc */
+    absl::uint128 s = (absl::uint128)lo1 + hiacc;            /* add + adc */
     uint64_t r9 = (uint64_t)s;
     hi1 += (uint64_t)(s >> 64);
-    __uint128_t p2 = (__uint128_t)signif * w2;
+    absl::uint128 p2 = (absl::uint128)signif * w2;
     uint64_t r10 = hi1 + (uint64_t)p2;                   /* only low of p2 */
 
     unsigned shift = (unsigned)(54 - (int)em);
@@ -755,13 +757,13 @@ inline double f_reduce_large(double ax, uint64_t* quadrant) {
   uint64_t t1 = tab_u64((unsigned)off + 8);
   uint64_t t2 = tab_u64((unsigned)off + 16);
 
-  unsigned __int128 p0 = (unsigned __int128)t0 * mant;
+  absl::uint128 p0 = (absl::uint128)t0 * mant;
   uint64_t r8 = (uint64_t)p0;
   uint64_t carry = (uint64_t)(p0 >> 64);
-  unsigned __int128 p1 = (unsigned __int128)t1 * mant + carry;
+  absl::uint128 p1 = (absl::uint128)t1 * mant + carry;
   uint64_t r9 = (uint64_t)p1;
   uint64_t r10 = (uint64_t)(p1 >> 64);
-  r10 += (uint64_t)((unsigned __int128)t2 * mant);
+  r10 += (uint64_t)((absl::uint128)t2 * mant);
 
   uint64_t elow = (uint64_t)e & 7;
   unsigned sh = (unsigned)(0x36 - elow);

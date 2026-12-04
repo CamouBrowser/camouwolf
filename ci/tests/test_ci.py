@@ -532,6 +532,13 @@ def test_blink_string_spellings_that_no_longer_compile_are_flagged(monkeypatch: 
     assert apis.check_banned()
 
 
+@pytest.mark.parametrize("line", ["  __uint128_t p = (__uint128_t)a * b;", "  unsigned __int128 p = 0;"])
+def test_a_native_128_bit_integer_is_flagged(monkeypatch: pytest.MonkeyPatch, line: str) -> None:
+    apis = _patch_apis()
+    monkeypatch.setattr(apis, "sources_to_scan", lambda: [("browser/additions/x.h", f"{line}\n")])
+    assert apis.check_banned()
+
+
 @pytest.mark.parametrize("code", [429, 503])
 def test_a_throttled_include_lookup_is_never_read_as_missing(monkeypatch: pytest.MonkeyPatch, code: int) -> None:
     import urllib.error

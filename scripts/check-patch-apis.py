@@ -79,6 +79,11 @@ BANNED: list[tuple[str, str]] = [
         "FindDict()/FindList()/TakeDict() return the new types.",
     ),
     (
+        r"\b__u?int128(_t)?\b",
+        "absl::uint128 (third_party/abseil-cpp/absl/numeric/int128.h) — a "
+        "32-bit target (Windows i686) has no native 128-bit integer.",
+    ),
+    (
         r"\.(Substring|StartsWith)\(",
         "String::substr / String::starts_with — blink::String took the "
         "std::string spellings (find, contains, substr, starts_with).",
