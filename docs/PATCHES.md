@@ -34,6 +34,7 @@ Chromium 152:
 | `SetIcuTimeZoneAndNotifyV8()` in a ctor | `icu::TimeZone::adoptDefault()` | notify path walks scheduler/pages/workers, none of which exist yet |
 | `String::Substring`, `StartsWith`, `IsASCIIAlphanumeric` | `substr`, `starts_with`, `IsAsciiAlphanumeric` | no such member (hit on Chromium 158) |
 | `__int128`, `__uint128_t` | `absl::uint128` | no native 128-bit integer on Windows i686 (hit on Chromium 158) |
+| `base/file_descriptor_store.h`, `base/posix/`, `<unistd.h>`, `<sys/mman.h>` outside a POSIX `#if` | the include inside `#if BUILDFLAG(IS_LINUX)` (or the platform that uses it) | POSIX-only headers; Windows has no `base::ScopedFD` (hit on Chromium 158) |
 
 The general lesson, worth applying to any new patch: **read the upstream
 declaration, do not recall it.** `browser/scripts/fetch-sources.sh` mirrors the
