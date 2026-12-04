@@ -894,6 +894,32 @@ describe.skipIf(!MODEL.ok)("geoip without a proxy", () => {
 			"webrtc:ipv4",
 		);
 	});
+
+	it("lets a caller's pinned geolocation win over geoip's", async () => {
+		// launchOptions()'s own contract: the caller's config keys win over drawn ones. `timezone`
+		// already respected this (setDefault); geolocation:latitude/longitude/accuracy did not,
+		// silently overriding a caller who pins the place (e.g. to jitter it once per identity
+		// rather than take geoip's exact point on every relaunch) - fixed alongside the Python port.
+		places["203.0.113.5"] = {
+			...BERLIN,
+			"geolocation:latitude": "52.5",
+			"geolocation:longitude": "13.4",
+			"geolocation:accuracy": "10",
+		} as any;
+		vi.spyOn(warnings.LeakWarning, "warn").mockImplementation(() => {});
+		const config = await launch({
+			config: {
+				"geolocation:latitude": 1.5,
+				"geolocation:longitude": 2.5,
+				"geolocation:accuracy": 99,
+			},
+		});
+		expect(config["geolocation:latitude"]).toBe(1.5);
+		expect(config["geolocation:longitude"]).toBe(2.5);
+		expect(config["geolocation:accuracy"]).toBe(99);
+		// geoip's timezone is still drawn as usual; only the place itself was pinned.
+		expect(config.timezone).toBe("Europe/Berlin");
+	});
 });
 
 describe.skipIf(!MODEL.ok)("drawFingerprint", () => {
