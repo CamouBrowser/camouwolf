@@ -280,7 +280,7 @@ diff --git a/content/browser/renderer_host/render_process_host_impl.cc b/content
 diff --git a/content/renderer/renderer_main.cc b/content/renderer/renderer_main.cc
 --- a/content/renderer/renderer_main.cc
 +++ b/content/renderer/renderer_main.cc
-@@ -9,10 +9,14 @@
+@@ -9,6 +9,7 @@
  
  #include "base/allocator/partition_alloc_support.h"
  #include "base/base_switches.h"
@@ -288,14 +288,21 @@ diff --git a/content/renderer/renderer_main.cc b/content/renderer/renderer_main.
  #include "base/command_line.h"
  #include "base/debug/debugger.h"
  #include "base/debug/leak_annotations.h"
- #include "base/feature_list.h"
+@@ -87,6 +88,13 @@
+ #include "content/child/sandboxed_process_thread_type_handler.h"
+ #endif
+ 
++// CAMOUWOLF: only Linux hands a renderer its identity in a file.
++#if BUILDFLAG(IS_LINUX)
 +#include "base/file_descriptor_store.h"  // CAMOUWOLF
 +#include "base/files/file.h"  // CAMOUWOLF
 +#include "base/numerics/safe_conversions.h"  // CAMOUWOLF
- #include "base/i18n/icubridge/default_icu_locale.h"
- #include "base/i18n/language_tag.h"
- #include "base/i18n/tag_converters.h"
-@@ -115,6 +119,33 @@
++#endif
++
+ #if BUILDFLAG(MOJO_RANDOM_DELAYS_ENABLED)
+ #include "mojo/public/cpp/bindings/lib/test_random_mojo_delays.h"
+ #endif
+@@ -115,6 +123,33 @@
    return message_pump;
  }
  
@@ -329,7 +336,7 @@ diff --git a/content/renderer/renderer_main.cc b/content/renderer/renderer_main.
  void LogTimeToStartRunLoop(const base::CommandLine& command_line,
                             base::TimeTicks run_loop_start_time) {
    startup_metric_utils::GetRenderer().RecordRunLoopStart(run_loop_start_time);
-@@ -154,6 +185,11 @@
+@@ -154,6 +189,11 @@
  
    base::CurrentProcess::GetInstance().SetProcessType(
        base::CurrentProcessType::PROCESS_RENDERER);
