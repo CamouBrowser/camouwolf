@@ -1,7 +1,0 @@
-# The camoucore ref CI installs the launcher from, instead of the release
-# pyproject.toml and npm/package.json pin (ci/README.md, "The driver").
-# camoucore 0.6.4 is not released yet: it carries camouwolf's browser interface
-# 2 (CamouBrowser/camoucore#14), which ships with the alpha.2 browser. This is
-# #14 on camoucore main at version 0.6.4. Delete this file once 0.6.4 is on
-# PyPI and npm; ci.release refuses a wrapper release while it is here.
-59f94ee82d70040cd6ab91e7e1c07c5b1a7178f2
