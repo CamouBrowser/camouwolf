@@ -368,6 +368,18 @@ def test_release_builds_every_enabled_target_but_the_tested_one() -> None:
     assert release["jobs"]["build-browser"]["strategy"]["matrix"] == {"include": "${{ fromJSON(needs.plan.outputs.matrix) }}"}
 
 
+def test_the_launchers_wait_for_a_browser_release_that_failed() -> None:
+    import yaml
+
+    # GitHub marks publish-browser skipped when a browser build fails, so
+    # accepting a bare skip ships the launcher ahead of the build it pins.
+    release = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "release.yml").read_text())
+    gate = " ".join(release["jobs"]["publish-pypi"]["if"].split())
+    assert "needs.publish-browser.result == 'success'" in gate
+    for skip in re.findall(r"[^(|]*needs\.publish-browser\.result == 'skipped'[^)|]*", gate):
+        assert "!inputs.browser" in skip, gate
+
+
 def test_archive_name_matches_the_packaging_script() -> None:
     script = (REPO_ROOT / "scripts" / "release-camouwolf.sh").read_text()
     assert 'ARCHIVE="${PREFIX}-${OS_SHORT}.${ARCH}.zip"' in script
