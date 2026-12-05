@@ -275,9 +275,11 @@ jobs:
     # The browser is published first when both are released, so the wrapper
     # never ships ahead of the build it pins.
     needs: [plan, build-library, publish-browser]
+    # A failed browser build also skips publish-browser, so a skip only counts
+    # when no browser is being released.
     if: >-
       !cancelled() && needs.build-library.result == 'success' &&
-      (needs.publish-browser.result == 'success' || needs.publish-browser.result == 'skipped')
+      (needs.publish-browser.result == 'success' || (needs.publish-browser.result == 'skipped' && !inputs.browser))
     runs-on: ubuntu-24.04
     permissions:
       id-token: write # trusted publishing and attestations

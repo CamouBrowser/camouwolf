@@ -369,6 +369,18 @@ def test_release_builds_every_enabled_target_but_the_tested_one() -> None:
     assert release["jobs"]["build-browser"]["strategy"]["matrix"] == {"include": "${{ fromJSON(needs.plan.outputs.matrix) }}"}
 
 
+def test_the_launchers_wait_for_a_browser_release_that_failed() -> None:
+    import yaml
+
+    # GitHub marks publish-browser skipped when a browser build fails, so
+    # accepting a bare skip ships the launcher ahead of the build it pins.
+    release = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "release.yml").read_text())
+    gate = " ".join(release["jobs"]["publish-pypi"]["if"].split())
+    assert "needs.publish-browser.result == 'success'" in gate
+    for skip in re.findall(r"[^(|]*needs\.publish-browser\.result == 'skipped'[^)|]*", gate):
+        assert "!inputs.browser" in skip, gate
+
+
 def test_archive_name_matches_the_packaging_script() -> None:
     script = (REPO_ROOT / "scripts" / "release-camouwolf.sh").read_text()
     assert 'ARCHIVE="${PREFIX}-${OS_SHORT}.${ARCH}.zip"' in script
@@ -567,6 +579,32 @@ def test_blink_string_spellings_that_no_longer_compile_are_flagged(monkeypatch: 
     apis = _patch_apis()
     monkeypatch.setattr(apis, "sources_to_scan", lambda: [("x.patch", f"+{line}\n")])
     assert apis.check_banned()
+
+
+@pytest.mark.parametrize("line", ["  __uint128_t p = (__uint128_t)a * b;", "  unsigned __int128 p = 0;"])
+def test_a_native_128_bit_integer_is_flagged(monkeypatch: pytest.MonkeyPatch, line: str) -> None:
+    apis = _patch_apis()
+    monkeypatch.setattr(apis, "sources_to_scan", lambda: [("browser/additions/x.h", f"{line}\n")])
+    assert apis.check_banned()
+
+
+@pytest.mark.parametrize(
+    ("hunk", "flagged"),
+    [
+        (' #include "base/feature_list.h"\n+#include "base/file_descriptor_store.h"\n', True),
+        ('+#if BUILDFLAG(IS_WIN)\n+#include <unistd.h>\n+#endif\n', True),
+        ('+#if BUILDFLAG(IS_LINUX)\n+#include "base/file_descriptor_store.h"\n+#endif\n', False),
+        (' #if BUILDFLAG(IS_MAC)\n+#include <unistd.h>\n #endif\n', False),
+    ],
+)
+def test_a_posix_only_include_needs_a_platform_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hunk: str, flagged: bool
+) -> None:
+    apis = _patch_apis()
+    (tmp_path / "x.patch").write_text(f"diff --git a/x.cc b/x.cc\n--- a/x.cc\n+++ b/x.cc\n@@ -1,2 +1,3 @@\n{hunk}")
+    monkeypatch.setattr(apis, "PATCHES", tmp_path)
+    monkeypatch.setattr(apis, "ADDITIONS", tmp_path / "none")
+    assert bool(apis.check_platform_includes()) is flagged
 
 
 @pytest.mark.parametrize("code", [429, 503])

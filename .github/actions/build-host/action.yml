@@ -46,9 +46,14 @@ runs:
     - name: Install dependencies
       shell: bash
       # zstd: the out/ directory travels between jobs as a .tar.zst.
+      # libfuse2t64: a Windows build mounts its toolchain through Chromium's
+      # ciopfs, which links libfuse.so.2.
+      # libc6-i386 lib32stdc++6 lib32gcc-s1: a 32-bit target builds V8's
+      # generators as 32-bit Linux programs and runs them (Chromium's
+      # install-build-deps.py installs these on every 64-bit host).
       run: |
         sudo apt-get update
-        sudo apt-get install -y zstd
+        sudo apt-get install -y zstd libfuse2t64 libc6-i386 lib32stdc++6 lib32gcc-s1
         python3 -m pip install -q -r ci/requirements.txt
         sudo mkdir -p /mnt/camouwolf && sudo chown "$USER" /mnt/camouwolf
 
@@ -60,10 +65,10 @@ runs:
       # (CAMOUWOLF_START_FREE_GB) leaves, up to 16G.
       run: |
         avail=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
-        swap=$(( avail - ${CAMOUWOLF_START_FREE_GB:-45} - 1 ))
+        swap=$(( avail - ${CAMOUWOLF_START_FREE_GB:-30} - 1 ))
         if [ "$swap" -gt 16 ]; then swap=16; fi
         if [ "$swap" -lt 4 ]; then
-          echo "::error::${avail}G free; the build needs ${CAMOUWOLF_START_FREE_GB:-45}G and the swap at least 4G"
+          echo "::error::${avail}G free; the build needs ${CAMOUWOLF_START_FREE_GB:-30}G and the swap at least 4G"
           exit 1
         fi
         sudo fallocate -l "${swap}G" /mnt/swapfile
