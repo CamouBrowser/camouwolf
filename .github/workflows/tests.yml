@@ -148,8 +148,15 @@ jobs:
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q libcairo2 fontconfig
           python3 -m pip install -q -r ci/requirements.txt
-          # The config-key guard reads the locale keys from the launcher's camoucore.
-          python3 -m pip install -q ./python
+
+      # The guards and the settled decisions read the launcher's data and source
+      # from the installed camoucore.camouwolf. Python only: the wrapper job
+      # checks the npm half.
+      - name: The camouwolf driver
+        uses: ./.github/actions/driver
+
+      - name: No launcher code in this repository
+        run: python3 -m ci.check_no_driver
 
       - name: Pipeline self-tests
         run: python3 -m pytest ci/tests -q
@@ -173,8 +180,11 @@ jobs:
           include-hidden-files: true
 
   # ---------------------------------------------------------------------------
-  pythonlib:
-    name: Python launcher
+  # The launcher is camoucore.camouwolf, tested in camoucore's own CI. What this
+  # repository ships is the `camouwolf` wrapper over it, PyPI and npm: both are
+  # installed the way users get them and held to camoucore's wrapper contract.
+  wrapper:
+    name: The camouwolf wrapper
     needs: static
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -188,56 +198,22 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-      - name: Install the launcher and the pipeline
-        run: |
-          sudo apt-get update -q && sudo apt-get install -y -q xvfb
-          python3 -m pip install -q -r ci/requirements.txt
-          python3 -m pip install -q ./python
-      - run: python3 -m ci.run_pythonlib
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: results-pythonlib
-          path: .ci-work/results/
-          include-hidden-files: true
-
-  # ---------------------------------------------------------------------------
-  typescript:
-    name: TypeScript launcher
-    needs: static
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.ref || github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-      - uses: pnpm/action-setup@v4
-        with:
-          package_json_file: typescript/package.json
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: pnpm
-          cache-dependency-path: typescript/pnpm-lock.yaml
-      # The golden tests record from the Python launcher, so it is installed too.
-      - name: Install the launchers' prerequisites and the pipeline
-        run: |
-          sudo apt-get update -q && sudo apt-get install -y -q xvfb
-          python3 -m pip install -q -r ci/requirements.txt
-          python3 -m pip install -q ./python
-      - run: python3 -m ci.run_typescript
-      - uses: actions/upload-artifact@v4
-        if: always()
+      - run: python3 -m pip install -q -r ci/requirements.txt
+      - name: Install both wrappers and check them
+        uses: ./.github/actions/driver
         with:
-          name: results-typescript
-          path: .ci-work/results/
-          include-hidden-files: true
+          npm-dir: ${{ runner.temp }}/npm
+      - name: The release would stamp, build and pack them
+        run: |
+          python3 -m pip install -q build twine
+          python3 -m ci.release stamp --py-version 0.0.0.dev0 --npm-version 0.0.0-dev.0
+          python3 -m build . --outdir "$RUNNER_TEMP/dist"
+          python3 -m twine check --strict "$RUNNER_TEMP"/dist/*
+          (cd npm && npm pack --dry-run)
+          git checkout -- pyproject.toml npm/package.json camouwolf_pin npm/camouwolf_pin
 
   # ---------------------------------------------------------------------------
   # Tier 2. One job on the build machine: the checkout it syncs is persistent
@@ -245,7 +221,7 @@ jobs:
   # no-op build rather than a cold one.
   build:
     name: Build (linux x86_64)
-    needs: [resolve, pythonlib, typescript]
+    needs: [resolve, wrapper]
     permissions:
       contents: read
     uses: ./.github/workflows/build-browser.yml
@@ -444,7 +420,7 @@ jobs:
   # ---------------------------------------------------------------------------
   summary:
     name: Summary
-    needs: [resolve, static, pythonlib, typescript, build, smoke, playwright, sundial]
+    needs: [resolve, static, wrapper, build, smoke, playwright, sundial]
     if: always()
     runs-on: ubuntu-24.04
     permissions:
@@ -488,7 +464,7 @@ jobs:
           VERSION_NOTE: ${{ needs.resolve.outputs.version_note }}
         run: |
           # The build's own success is judged by `gate`: its stages hand out/ on, not result files.
-          required="native_rules patch_guards pythonlib typescript install skiplist_audit build_tester native_browser playwright"
+          required="native_rules patch_guards install skiplist_audit build_tester native_browser playwright"
           if [ "$HAS_SUNDIAL" = "true" ]; then required="$required sundial"; fi
           set +e
           python3 -m ci.summarize \
@@ -526,7 +502,7 @@ jobs:
     # credential (a fork's pull request has none).
     # Anything else that is not `success`, including `skipped`, fails the gate:
     # a suite that did not run has not passed.
-    needs: [resolve, static, pythonlib, typescript, build, smoke, playwright, sundial, summary]
+    needs: [resolve, static, wrapper, build, smoke, playwright, sundial, summary]
     if: always()
     runs-on: ubuntu-24.04
     permissions: {}

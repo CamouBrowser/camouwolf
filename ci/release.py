@@ -6,12 +6,19 @@ each so the workflow holds no version arithmetic of its own:
 
   the browser   one archive per enabled target, on a GitHub release tagged
                 `v<chromium version>-<release>` (browser/upstream.sh)
-  the launcher  the PyPI package `camouwolf` (python/pyproject.toml)
-  the launcher  the npm package `camouwolf` (typescript/package.json)
+  the wrapper   the PyPI package `camouwolf` (pyproject.toml, camouwolf/)
+  the wrapper   the npm package `camouwolf` (npm/)
 
-The two packages carry one version: they are ports of each other and a user
-should be able to say "0.3.1" without saying which. `check` fails when the
-checked-in versions differ.
+Both packages are release wrappers over camoucore's launcher
+(camoucore.camouwolf, npm camoucore/camouwolf), pinned to one exact camoucore
+release, plus camouwolf_pin/browser-pin.json naming the browser release they
+ship with (camoucore's RELEASING.md, "The wrapper packages"). They carry one
+version, so a user can say "0.3.1" without saying which. `check` fails when
+the checked-in versions or the camoucore pins differ.
+
+A wrapper is not published while ci/driver-ref points CI at an unreleased
+camoucore ref, or while the camoucore it pins is missing from either registry:
+either way CI did not test what users would install.
 
 Two channels:
 
@@ -27,8 +34,8 @@ not as an error.
 Commands (each prints `key=value` lines and writes them to $GITHUB_OUTPUT):
     python3 -m ci.release check
     python3 -m ci.release browser-plan
-    python3 -m ci.release lib-plan --channel prerelease
-    python3 -m ci.release stamp --py-version 0.1.0.dev1 --npm-version 0.1.0-dev.1
+    python3 -m ci.release lib-plan --channel prerelease [--browser-tag TAG] [--browser-built]
+    python3 -m ci.release stamp --py-version 0.1.0.dev1 --npm-version 0.1.0-dev.1 [--browser-tag TAG]
 """
 
 from __future__ import annotations
@@ -43,10 +50,19 @@ from pathlib import Path
 from typing import Dict, Iterable, List, NamedTuple, Optional, Sequence, Tuple
 
 from ._util import REPO_ROOT, http_json, read_upstream_sh, run, set_output
+from .driver import driver_ref
 
-PYPROJECT = REPO_ROOT / "python" / "pyproject.toml"
-PACKAGE_JSON = REPO_ROOT / "typescript" / "package.json"
+PYPROJECT = REPO_ROOT / "pyproject.toml"
+NPM_DIR = "npm"
+PACKAGE_JSON = REPO_ROOT / NPM_DIR / "package.json"
 PYPI_NAME = NPM_NAME = "camouwolf"
+DRIVER_PACKAGE = "camoucore"
+REPO = "CamouBrowser/camouwolf"
+# The browser pin, once for each package; ci.release stamp writes both.
+PIN_PATHS = ("camouwolf_pin/browser-pin.json", f"{NPM_DIR}/camouwolf_pin/browser-pin.json")
+# `"camoucore==0.6.4",` / `"camoucore[geoip]==0.6.4",` in pyproject.toml.
+_PY_DRIVER_PIN = re.compile(r'"camoucore(?![\w.-])(?:\[[^\]]*\])?\s*([^"]*)"')
+_BROWSER_TAG = re.compile(r"^v(?P<version>[^-]+)-(?P<prefix>[a-z]+)\.(?P<n>\d+)$")
 STABLE = re.compile(r"^\d+\.\d+\.\d+$")
 
 
@@ -106,11 +122,101 @@ def browser_tag(upstream: Dict[str, str]) -> str:
 # ---------------------------------------------------------------------------
 
 
-def checked_in_versions() -> Tuple[str, str]:
-    """(python/pyproject.toml's version, typescript/package.json's)."""
-    py = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["tool"]["poetry"]["version"]
-    npm = json.loads(PACKAGE_JSON.read_text(encoding="utf-8"))["version"]
+def checked_in_versions(root: Path = REPO_ROOT) -> Tuple[str, str]:
+    """(pyproject.toml's version, npm/package.json's)."""
+    py = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    npm = json.loads((root / NPM_DIR / "package.json").read_text(encoding="utf-8"))["version"]
     return str(py), str(npm)
+
+
+def driver_version(root: Path = REPO_ROOT) -> str:
+    """The camoucore version the wrapper pins, the same in every manifest.
+
+    pyproject.toml pins it in `dependencies` and again in each extra, and
+    npm/package.json in `dependencies`; all must be one exact version, or pip
+    and npm users would get different launchers from one release. The two
+    copies of the browser pin must agree too.
+    """
+    pins = [m[1].strip() for m in _PY_DRIVER_PIN.finditer((root / "pyproject.toml").read_text(encoding="utf-8"))]
+    if not pins:
+        raise ValueError(f"pyproject.toml does not depend on {DRIVER_PACKAGE}")
+    bad = [p for p in pins if not re.fullmatch(r"==\d+\.\d+\.\d+(?:(?:a|b|rc)\d+)?", p)]
+    if bad:
+        raise ValueError(f"pyproject.toml pins {DRIVER_PACKAGE} {', '.join(bad)}; only ==X.Y.Z is allowed")
+    py = {p[2:] for p in pins}
+    pkg = json.loads((root / NPM_DIR / "package.json").read_text(encoding="utf-8"))
+    npm = pkg.get("dependencies", {}).get(DRIVER_PACKAGE)
+    if npm is None:
+        raise ValueError(f"{NPM_DIR}/package.json does not depend on {DRIVER_PACKAGE}")
+    if not re.fullmatch(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?", npm):
+        raise ValueError(f"{NPM_DIR}/package.json pins {DRIVER_PACKAGE} {npm!r}; only an exact X.Y.Z is allowed")
+    if len(py) != 1 or py != {npm.replace("-beta.", "b")}:
+        raise ValueError(f"{DRIVER_PACKAGE} is pinned to {sorted(py)} in pyproject.toml "
+                         f"but {npm} in {NPM_DIR}/package.json; pin one version")
+    if "playwright-core" not in pkg.get("peerDependencies", {}):
+        raise ValueError(f"{NPM_DIR}/package.json lost its playwright-core peer dependency")
+    pins = {rel: (root / rel).read_bytes() for rel in PIN_PATHS}
+    if len(set(pins.values())) != 1:
+        raise ValueError(f"{' and '.join(PIN_PATHS)} differ; they are one pin (ci.release stamp writes both)")
+    return npm
+
+
+def _exists(url: str) -> bool:
+    try:
+        http_json(url)
+    except urllib.error.HTTPError as err:
+        if err.code != 404:
+            raise
+        return False
+    return True
+
+
+def driver_published(version: str) -> List[str]:
+    """The registries that lack camoucore `version` (empty when both have it)."""
+    py_version = version.replace("-beta.", "b")
+    return [name for name, url in (
+        ("PyPI", f"https://pypi.org/pypi/{DRIVER_PACKAGE}/{py_version}/json"),
+        ("npm", f"https://registry.npmjs.org/{DRIVER_PACKAGE}/{version}"),
+    ) if not _exists(url)]
+
+
+def browser_published(tag: str) -> bool:
+    return _exists(f"https://api.github.com/repos/{REPO}/releases/tags/{tag}")
+
+
+def wrapper_blocker(root: Path = REPO_ROOT, published=driver_published) -> Optional[str]:
+    """Why the wrapper cannot be published from `root` now, or None.
+
+    A wrapper names camoucore by exact version, so publishing one whose
+    camoucore is not on both registries ships a package nobody can install; and
+    while ci/driver-ref is set, CI tested an unreleased camoucore ref, not that pin.
+    """
+    ref = driver_ref(root)
+    if ref:
+        return (f"ci/driver-ref names camoucore {ref}: CI tested an unreleased camoucore. Release "
+                f"camoucore, pin it in pyproject.toml and {NPM_DIR}/package.json, and delete ci/driver-ref")
+    try:
+        version = driver_version(root)
+    except ValueError as err:
+        return str(err)
+    missing = published(version)
+    if missing:
+        return f"{DRIVER_PACKAGE} {version} is not published on {' or '.join(missing)}"
+    return None
+
+
+def pin_json(browser_tag: str) -> str:
+    """camouwolf_pin/browser-pin.json for `browser_tag`, as camoucore.camouwolf.browser_pin reads it."""
+    m = _BROWSER_TAG.match(browser_tag)
+    if not m:
+        raise ValueError(f"{browser_tag!r} is not a browser release tag")
+    return json.dumps({
+        "tag": browser_tag,
+        "repo": REPO,
+        "repo_name": "Official",
+        "version": m["version"],
+        "build": f"{m['prefix']}.{m['n']}",
+    }, indent=2) + "\n"
 
 
 def _versions(url: str, key: str) -> List[str]:
@@ -134,10 +240,14 @@ def problems() -> List[str]:
     found = []
     py, npm = checked_in_versions()
     if py != npm:
-        found.append(f"python/pyproject.toml says {py}, typescript/package.json says {npm}; "
-                     "the two launchers release under one version")
+        found.append(f"pyproject.toml says {py}, {NPM_DIR}/package.json says {npm}; "
+                     "the two wrappers release under one version")
     if not STABLE.match(py):
-        found.append(f"python/pyproject.toml version {py!r} is not X.Y.Z")
+        found.append(f"pyproject.toml version {py!r} is not X.Y.Z")
+    try:
+        driver_version()
+    except ValueError as err:
+        found.append(str(err))
     up = read_upstream_sh()
     if not re.fullmatch(r"\d+\.\d+\.\d+\.\d+", up.get("version", "")):
         found.append(f"browser/upstream.sh version {up.get('version')!r} is not a Chromium version")
@@ -182,7 +292,16 @@ def cmd_browser_plan(_: argparse.Namespace) -> int:
 def cmd_lib_plan(args: argparse.Namespace) -> int:
     py, npm = checked_in_versions()
     if py != npm:
-        raise SystemExit(f"python says {py}, typescript says {npm}; run `python -m ci.release check`")
+        raise SystemExit(f"pyproject.toml says {py}, {NPM_DIR}/package.json says {npm}; "
+                         "run `python -m ci.release check`")
+    args.browser_tag = args.browser_tag or browser_tag(read_upstream_sh())
+    blocker = wrapper_blocker()
+    if blocker:
+        raise SystemExit(f"the wrapper cannot be released: {blocker}")
+    # The pin names this browser release: one this run publishes, or one already out.
+    if not args.browser_built and not browser_published(args.browser_tag):
+        raise SystemExit(f"the wrapper would pin browser {args.browser_tag}, which is not released and "
+                         "this run does not build it; release the browser with it")
     pypi_versions, npm_versions = registry_versions()
     try:
         plan = (plan_prerelease if args.channel == "prerelease" else plan_stable)(py, pypi_versions, npm_versions)
@@ -193,23 +312,30 @@ def cmd_lib_plan(args: argparse.Namespace) -> int:
     return 0
 
 
-def stamp(py_version: str, npm_version: str, root: Path = REPO_ROOT) -> None:
-    """Write the planned versions into the working copy the packages are built from."""
+def stamp(py_version: str, npm_version: str, browser_tag: str, root: Path = REPO_ROOT) -> None:
+    """Write the planned versions and the browser pin into the wrapper the packages are built from.
+
+    The launcher's own version (LIBRARY_VERSION) is camoucore's; the wrapper's
+    is its package metadata, which is all this writes.
+    """
     for rel, pattern, version in (
-        ("python/pyproject.toml", r'(?m)^(version = )"[^"]+"$', py_version),
-        ("typescript/package.json", r'(?m)^(\s*"version":\s*)"[^"]+"', npm_version),
-        ("typescript/src/__version__.ts", r'(?m)^(export const LIBRARY_VERSION = )"[^"]+"', npm_version),
+        ("pyproject.toml", r'(?m)^(version = )"[^"]+"$', py_version),
+        (f"{NPM_DIR}/package.json", r'(?m)^(\s*"version":\s*)"[^"]+"', npm_version),
     ):
         path = root / rel
         new, count = re.subn(pattern, lambda m: f'{m.group(1)}"{version}"', path.read_text(encoding="utf-8"), count=1)
         if count != 1:
             raise SystemExit(f"{rel} has no version to stamp")
         path.write_text(new, encoding="utf-8")
+    pin = pin_json(browser_tag)
+    for rel in PIN_PATHS:
+        (root / rel).write_text(pin, encoding="utf-8")
 
 
 def cmd_stamp(args: argparse.Namespace) -> int:
-    stamp(args.py_version, args.npm_version)
-    run(["git", "diff", "--stat", "--", "python/pyproject.toml", "typescript/package.json"], cwd=REPO_ROOT, tee=True)
+    stamp(args.py_version, args.npm_version, args.browser_tag or browser_tag(read_upstream_sh()))
+    run(["git", "diff", "--stat", "--", "pyproject.toml", f"{NPM_DIR}/package.json", *PIN_PATHS],
+        cwd=REPO_ROOT, tee=True)
     return 0
 
 
@@ -220,10 +346,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub.add_parser("browser-plan").set_defaults(fn=cmd_browser_plan)
     plan = sub.add_parser("lib-plan")
     plan.add_argument("--channel", choices=["prerelease", "stable"], required=True)
+    plan.add_argument("--browser-tag", help="the browser release the wrapper will pin (default: upstream.sh's)")
+    plan.add_argument("--browser-built", action="store_true", help="this run builds and publishes that browser")
     plan.set_defaults(fn=cmd_lib_plan)
     stamp_parser = sub.add_parser("stamp")
     stamp_parser.add_argument("--py-version", required=True)
     stamp_parser.add_argument("--npm-version", required=True)
+    stamp_parser.add_argument("--browser-tag", help="the browser release to pin (default: upstream.sh's)")
     stamp_parser.set_defaults(fn=cmd_stamp)
     args = parser.parse_args(argv)
     return args.fn(args)

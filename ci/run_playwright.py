@@ -109,12 +109,9 @@ def suite_env(binary: Path, os_name: str) -> Dict[str, str]:
     return {
         BINARY_ENV: str(binary),
         "CI_IDENTITY_OS": os_name,
-        # The plugin and the launcher are imported from this repository, so a
-        # local edit to either takes effect without re-preparing the suite.
-        "PYTHONPATH": os.pathsep.join(
-            filter(None, [str(REPO_ROOT), str(REPO_ROOT / "python" / "src"),
-                          os.environ.get("PYTHONPATH", "")])
-        ),
+        # The plugin is imported from this repository, and the launcher is the
+        # driver ci.suite installed into the suite's venv.
+        "PYTHONPATH": os.pathsep.join(filter(None, [str(REPO_ROOT), os.environ.get("PYTHONPATH", "")])),
         "CI_SKIPLIST": str(REPO_ROOT / "ci" / "skiplist.yml"),
         # Playwright refuses nothing here, but must never fetch a browser.
         "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD": "1",

@@ -40,8 +40,11 @@ with Camouwolf(os="windows", headless="virtual", humanize=True) as browser:
     page.goto("https://example.com")
 ```
 
-Every option is in [`python/README.md`](python/README.md); the TypeScript
-launcher takes the same options in camelCase.
+`pip install camouwolf` and `npm i camouwolf` install the launcher, which
+lives in [camoucore](https://github.com/CamouBrowser/camoucore) beside
+Camoufox's; this repository publishes the `camouwolf` packages as thin wrappers
+that pin it. Every option is in [camoucore's camouwolf docs](https://github.com/CamouBrowser/camoucore/blob/main/python/camouwolf/docs/README.md); the
+TypeScript launcher takes the same options in camelCase.
 
 ## Features
 
@@ -117,8 +120,8 @@ Left as stock Chromium has it, on purpose:
 | Path | What it is |
 |---|---|
 | [`browser/`](browser/) | The patch series, the C++ config layer and the build scripts, pinned to a Chromium tag in `browser/upstream.sh`. Each patch is described in [`docs/PATCHES.md`](docs/PATCHES.md). |
-| [`python/`](python/README.md) | The `camouwolf` Python package, the reference launcher. |
-| [`typescript/`](typescript/) | The `camouwolf` npm package, a port of the Python launcher. |
+| `pyproject.toml`, [`camouwolf/`](camouwolf/), [`camouwolf_pin/`](camouwolf_pin/) | The `camouwolf` PyPI package: a wrapper over camoucore's launcher (`camoucore.camouwolf`), pinned to one camoucore release and one browser release. |
+| [`npm/`](npm/README.md) | The `camouwolf` npm package, the same wrapper over `camoucore/camouwolf`. |
 | [`tests/`](tests/README.md) | Suites that need a built browser. |
 | [`ci/`](ci/README.md) | The test pipeline, the same locally and in GitHub Actions. |
 
@@ -140,10 +143,9 @@ cap CPU, disk and download rate. Changing a patch is described in
 ## Testing
 
 ```bash
-pip install -r ci/requirements.txt ./python
+pip install -r ci/requirements.txt
+python3 -m ci.driver --venv .venv                      # the launcher (camoucore), then: . .venv/bin/activate
 python3 -m ci.run_patch_guards                         # the series against the pinned tag
-python3 -m ci.run_pythonlib
-python3 -m ci.run_typescript                           # Node 22.15 or newer
 python3 -m ci.run_build_tester --binary <camouwolf>    # what a page reads vs what was claimed
 python3 -m ci.run_playwright --binary <camouwolf>      # the upstream Playwright suite
 ```
