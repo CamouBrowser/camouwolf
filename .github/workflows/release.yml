@@ -4,7 +4,7 @@ name: Release
 # one workflow, started by hand:
 #
 #   channel = prerelease   the browser archives go to a GitHub prerelease, and
-#                          the launchers go out as X.Y.Z.devN on PyPI (pip
+#                          the wrappers go out as X.Y.Z.devN on PyPI (pip
 #                          ignores it without --pre) and X.Y.Z-dev.N on npm
 #                          under the `dev` dist-tag.
 #   channel = stable       the checked-in X.Y.Z goes to PyPI and to npm
@@ -26,7 +26,13 @@ name: Release
 # registry accepts uploads only from this file in this repository, as the
 # top-level workflow -- so the publish jobs cannot move into a reusable
 # workflow. Both packages are built once, in build-library, and the publish
-# jobs upload exactly those files. A failed publish is retried with "Re-run
+# jobs upload exactly those files.
+#
+# The packages are the `camouwolf` release wrappers over camoucore's launcher
+# (camoucore.camouwolf): each pins one exact camoucore release and carries
+# camouwolf_pin/browser-pin.json, the browser release it ships with. `plan`
+# refuses the library half while ci/driver-ref is set or the pinned camoucore
+# is missing from either registry (ci.release wrapper_blocker). A failed publish is retried with "Re-run
 # failed jobs": `plan` runs once per run, so a re-run publishes the same
 # versions.
 #
@@ -119,7 +125,12 @@ jobs:
         if: inputs.library
         env:
           CHANNEL: ${{ inputs.channel }}
-        run: python3 -m ci.release lib-plan --channel "$CHANNEL"
+          TAG: ${{ steps.browser.outputs.tag }}
+          BUILT: ${{ inputs.browser }}
+        run: |
+          flags=()
+          if [ "$BUILT" = "true" ]; then flags+=(--browser-built); fi
+          python3 -m ci.release lib-plan --channel "$CHANNEL" --browser-tag "$TAG" "${flags[@]}"
 
   # ---------------------------------------------------------------------------
   build-browser:
@@ -211,44 +222,49 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
-      - name: Stamp the version
+      - name: Stamp the versions and the browser pin
         env:
           PY_VERSION: ${{ needs.plan.outputs.py_version }}
           NPM_VERSION: ${{ needs.plan.outputs.npm_version }}
+          TAG: ${{ needs.plan.outputs.browser_tag }}
         run: |
           python3 -m pip install -q -r ci/requirements.txt build twine
-          python3 -m ci.release stamp --py-version "$PY_VERSION" --npm-version "$NPM_VERSION"
+          python3 -m ci.release stamp --py-version "$PY_VERSION" --npm-version "$NPM_VERSION" --browser-tag "$TAG"
 
       - name: Build the Python package
         run: |
-          python3 -m build python --outdir python/dist
-          python3 -m twine check --strict python/dist/*
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
-        with:
-          package_json_file: typescript/package.json
+          python3 -m build . --outdir dist
+          python3 -m twine check --strict dist/*
 
       - name: Set up Node
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "24"
-          cache: pnpm
-          cache-dependency-path: typescript/pnpm-lock.yaml
 
       - name: Build the npm package
-        working-directory: typescript
+        working-directory: npm
         run: |
-          pnpm install --frozen-lockfile
-          pnpm build
-          node scripts/check-pack.mjs
           mkdir ../npm-dist
           npm pack --ignore-scripts --pack-destination ../npm-dist
+
+      # What users will install: the built files, with the camoucore release
+      # they pin from the registries (plan checked that it is on both).
+      - name: The built packages keep camoucore's wrapper contract
+        env:
+          TAG: ${{ needs.plan.outputs.browser_tag }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/check"
+          "$RUNNER_TEMP/check/bin/python" -m pip install -q "$(ls dist/*.whl)[geoip]"
+          mkdir "$RUNNER_TEMP/npm"
+          echo '{"name":"wrapper-check","private":true,"type":"module"}' > "$RUNNER_TEMP/npm/package.json"
+          (cd "$RUNNER_TEMP/npm" && npm install --no-audit --no-fund "$GITHUB_WORKSPACE"/npm-dist/*.tgz)
+          cd "$RUNNER_TEMP" && "$RUNNER_TEMP/check/bin/python" "$GITHUB_WORKSPACE/ci/check_wrapper.py" \
+            --exact-camoucore --npm-dir "$RUNNER_TEMP/npm" --pin-tag "$TAG"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: python-dist
-          path: python/dist/
+          path: dist/
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: npm-dist
@@ -256,12 +272,14 @@ jobs:
 
   # ---------------------------------------------------------------------------
   publish-pypi:
-    # The browser is published first when both are released, so the launcher
+    # The browser is published first when both are released, so the wrapper
     # never ships ahead of the build it pins.
     needs: [plan, build-library, publish-browser]
+    # A failed browser build also skips publish-browser, so a skip only counts
+    # when no browser is being released.
     if: >-
       !cancelled() && needs.build-library.result == 'success' &&
-      (needs.publish-browser.result == 'success' || needs.publish-browser.result == 'skipped')
+      (needs.publish-browser.result == 'success' || (needs.publish-browser.result == 'skipped' && !inputs.browser))
     runs-on: ubuntu-24.04
     permissions:
       id-token: write # trusted publishing and attestations

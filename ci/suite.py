@@ -27,17 +27,16 @@ import os
 import shutil
 import sys
 import tarfile
-import tomllib
 import urllib.request
 from pathlib import Path
 from typing import List, Optional
 
 from ._util import REPO_ROOT, WORK_DIR, die, log, run, work_dir, write_json
 from ._util import set_output
+from . import driver
 
 TARBALL = "https://github.com/microsoft/playwright-python/archive/refs/tags/{tag}.tar.gz"
 CAMOUWOLF_TESTS = REPO_ROOT / "tests" / "playwright"
-PYPROJECT = REPO_ROOT / "python" / "pyproject.toml"
 # Names overlaid last time, so a reused checkout can tell our files from
 # upstream's without guessing from the name.
 OVERLAY_MANIFEST = ".camouwolf-overlay.json"
@@ -57,6 +56,7 @@ _MINIMAL = (
 _REQUIRED_MODULES = (
     "pytest", "pytest_asyncio", "pytest_timeout", "pytest_rerunfailures", "PIL", "pixelmatch",
     "autobahn", "twisted", "OpenSSL", "cryptography", "objgraph", "yaml", "psutil", "dbus_fast", "orjson", "fpgen",
+    "camouwolf",
 )
 
 
@@ -94,32 +94,6 @@ def fetch(tag: str, dest: Path) -> Path:
     archive.unlink(missing_ok=True)
     log(f"upstream suite at {checkout}")
     return checkout
-
-
-def launcher_requirements(pyproject: Optional[Path] = None) -> List[str]:
-    """What the in-tree launcher imports, from python/pyproject.toml.
-
-    The suite launches through `python/src`, not through an installed
-    `camouwolf`, so its interpreter needs the launcher's dependencies and not
-    the package. Playwright is left out: the suite pins its own.
-    """
-    data = tomllib.loads((pyproject or PYPROJECT).read_text(encoding="utf-8"))
-    deps = data["tool"]["poetry"]["dependencies"]
-    out: List[str] = []
-    for name, spec in deps.items():
-        if name in ("python", "playwright"):
-            continue
-        version = spec.get("version", "*") if isinstance(spec, dict) else spec
-        if version == "*":
-            out.append(name)
-        elif version.startswith("^"):
-            major = version[1:].split(".")[0]
-            out.append(f"{name}>={version[1:]},<{int(major) + 1}")
-        elif version[0].isdigit():
-            out.append(f"{name}=={version}")
-        else:
-            out.append(f"{name}{version}")
-    return out
 
 
 def check_interpreter(python: Path, tag: str) -> List[str]:
@@ -161,6 +135,8 @@ def make_venv(checkout: Path, tag: str, *, reuse: bool = True) -> Path:
     python = venv / "bin" / "python"
     if reuse and python.exists():
         log(f"reusing venv {venv}")
+        # ci/driver-ref or the wrapper's pin may have moved since it was made.
+        driver.install(venv, keep_playwright=True)
         return python
 
     run([sys.executable, "-m", "venv", str(venv)], check=True)
@@ -179,17 +155,18 @@ def make_venv(checkout: Path, tag: str, *, reuse: bool = True) -> Path:
         log(f"{requirements} is missing; falling back to a minimal set", level="WARN")
         run([str(python), "-m", "pip", "install", "--quiet", *_MINIMAL], check=True)
 
+    # ci/pw_camouwolf_plugin.py reads ci/skiplist.yml and launches through the
+    # camouwolf driver from inside this interpreter; tests/native counts
+    # processes with psutil and serves a fake BlueZ with dbus-fast.
+    run([str(python), "-m", "pip", "install", "--quiet", "PyYAML>=6.0", "psutil>=5.9", "dbus-fast>=2"],
+        check=True)
+    driver.install(venv)
+
     # The client the suite is written against, which its own requirements file
-    # deliberately does not pin -- it is the package under test upstream.
+    # deliberately does not pin -- it is the package under test upstream. Last,
+    # so the driver's playwright range cannot move it.
     version = tag.lstrip("v")
     run([str(python), "-m", "pip", "install", "--quiet", f"playwright=={version}"], check=True)
-
-    # ci/pw_camouwolf_plugin.py reads ci/skiplist.yml and launches through
-    # python/src from inside this interpreter; tests/native counts processes with psutil
-    # and serves a fake BlueZ with dbus-fast.
-    run([str(python), "-m", "pip", "install", "--quiet", "PyYAML>=6.0", "psutil>=5.9", "dbus-fast>=2",
-         *launcher_requirements()],
-        check=True)
 
     # No `playwright install chromium`: every launch names the binary under
     # test, and a stock Chromium on the runner is one more browser a broken

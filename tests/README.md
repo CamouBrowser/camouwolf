@@ -1,7 +1,7 @@
 # tests/
 
 The suites that need a browser or check the repository as a whole. The
-launchers' own unit tests live beside them (`python/tests`, `typescript/tests`).
+launcher's own unit tests live with it, in camoucore.
 Every suite here is run through its stage in [`ci/`](../ci/README.md), which
 supplies the binary, the private X display and the result file; none is meant
 to be started by hand with a bare `pytest`.

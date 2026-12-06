@@ -8,8 +8,11 @@
 
 ## Setup
 
-The launchers need no browser build to develop: `pip install -e ./python`, and
-`pnpm install` in `typescript/` (Node 22.15 or newer). Building the browser is
+The launchers live in [camoucore](https://github.com/CamouBrowser/camoucore)
+(`camoucore.camouwolf`, npm `camoucore/camouwolf`); change them there. This
+repository's `camouwolf` packages are only wrappers that pin a camoucore
+release; `python3 -m ci.driver --venv .venv` installs them with it (see
+[`ci/README.md`](ci/README.md#the-driver)). Building the browser is
 described in [`AGENTS.md`](AGENTS.md#building); it needs Linux, about 100 GB of
 disk and several hours the first time.
 
@@ -29,7 +32,7 @@ request. Branch protection requires one check, **`All tests passed`**.
 
 Every suite runs for every pull request, forks included, on GitHub-hosted
 runners. The browser is built from scratch in the run, which takes about a day;
-the static checks and launcher suites report within minutes. The stealth check
+the static checks and the wrapper check report within minutes. The stealth check
 needs a credential a fork's pull request does not get, so it is skipped there.
 
 While you work, run the suite that covers your change. Each CI job is
@@ -38,8 +41,7 @@ While you work, run the suite that covers your change. Each CI job is
 | You changed | Run |
 |---|---|
 | A patch or a config key | `python3 -m ci.run_patch_guards` |
-| `python/` | `python3 -m ci.run_pythonlib` |
-| `typescript/` | `python3 -m ci.run_typescript` |
+| The wrapper (`pyproject.toml`, `camouwolf/`, `npm/`), `ci/driver-ref` | `python3 -m ci.driver --venv .venv --npm-dir .npm`, then `python3 ci/check_wrapper.py --npm-dir .npm` from outside the checkout |
 | Anything, against a built browser | the browser stages in [`ci/README.md`](ci/README.md#running-it-locally) |
 
 A test that upstream Playwright expects to pass and Camouwolf fails on purpose

@@ -103,7 +103,7 @@ either blanks the client-hint metadata or leaves it describing the real host. So
 `--user-agent` produces a browser whose UA says Windows and whose
 `Sec-CH-UA-Platform` says Linux — checkable server-side, on the first request,
 before any JS runs. This patch drives the UA **and** the full hint set from one
-config, and `python/src/camouwolf/switches.py` refuses `--user-agent` outright.
+config, and `camoucore.camouwolf.switches` (camoucore) refuses `--user-agent` outright.
 
 Covers the low-entropy hints (`platform`, `mobile`) before the command-line
 early-return, and the high-entropy ones (`architecture`, `bitness`, `model`,
@@ -351,7 +351,7 @@ future upstream consumer of the flag landing unnoticed.
 
 **This only covers layer C.** The CDP-side tells (`Runtime.enable`'s
 `executionContextCreated` leak, init-script residue, the isolated-world seam)
-are the driver's responsibility, handled in `python/src/camouwolf/switches.py` and verified by
+are the driver's responsibility, handled in `camoucore.camouwolf.switches` (camoucore) and verified by
 the build-tester (`ci/run_build_tester.py`). No browser patch can fix a driver that announces
 itself.
 

@@ -283,12 +283,6 @@ def binary_from(arg: Optional[Path]) -> Path:
     return path.resolve()
 
 
-def launcher_env() -> Dict[str, str]:
-    """Environment for a child that imports the in-tree launcher."""
-    src = str(REPO_ROOT / "python" / "src")
-    return {"PYTHONPATH": os.pathsep.join(filter(None, [src, os.environ.get("PYTHONPATH", "")]))}
-
-
 def work_dir() -> Path:
     """WORK_DIR, created, and ignoring itself so nothing in it is ever staged."""
     WORK_DIR.mkdir(parents=True, exist_ok=True)
