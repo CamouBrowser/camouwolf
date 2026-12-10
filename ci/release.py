@@ -62,7 +62,8 @@ REPO = "CamouBrowser/camouwolf"
 PIN_PATHS = ("camouwolf_pin/browser-pin.json", f"{NPM_DIR}/camouwolf_pin/browser-pin.json")
 # `"camoucore==0.6.4",` / `"camoucore[geoip]==0.6.4",` in pyproject.toml.
 _PY_DRIVER_PIN = re.compile(r'"camoucore(?![\w.-])(?:\[[^\]]*\])?\s*([^"]*)"')
-_BROWSER_TAG = re.compile(r"^v(?P<version>[^-]+)-(?P<prefix>[a-z]+)\.(?P<n>\d+)$")
+# v<version>-<release>: `alpha.2` for a prerelease, a bare number for a stable build.
+_BROWSER_TAG = re.compile(r"^v(?P<version>[^-]+)-(?P<build>(?:[a-z]+\.)?\d+)$")
 STABLE = re.compile(r"^\d+\.\d+\.\d+$")
 
 
@@ -215,7 +216,7 @@ def pin_json(browser_tag: str) -> str:
         "repo": REPO,
         "repo_name": "Official",
         "version": m["version"],
-        "build": f"{m['prefix']}.{m['n']}",
+        "build": m["build"],
     }, indent=2) + "\n"
 
 
