@@ -388,6 +388,11 @@ def test_stamp_writes_both_packages_and_both_pins(tmp_path: Path) -> None:
     assert release.driver_version(root) == "0.6.4"
 
 
+def test_a_stable_browser_tag_pins_its_numeric_build() -> None:
+    tag = release.browser_tag({"version": "158.0.8127.36", "release": "1"})
+    assert json.loads(release.pin_json(tag))["build"] == "1"
+
+
 def test_the_camoucore_pins_are_one_exact_version(tmp_path: Path) -> None:
     assert release.driver_version(_wrapper_tree(tmp_path / "a")) == "0.6.4"
     with pytest.raises(ValueError, match="pin one version"):
