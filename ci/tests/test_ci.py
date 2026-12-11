@@ -168,7 +168,9 @@ def test_audit_reports_patterns_it_cannot_run() -> None:
 # ------------------------------------------------------------------ versions
 
 
-def test_suite_never_runs_ahead_of_the_browser() -> None:
+def test_suite_never_runs_ahead_of_the_browser(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A fixed table: the live one is Playwright's newest tags, which move on.
+    monkeypatch.setattr(versions, "pins", lambda limit=10: [("v1.65.0", "158.0.8127.18"), *versions.FALLBACK_PINS])
     up = read_upstream_sh()
     resolved = versions.resolve(browser_version=up["version"])
     assert versions.parse_version(resolved["playwright_chromium"]) <= versions.parse_version(up["version"])
