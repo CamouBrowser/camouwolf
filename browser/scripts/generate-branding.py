@@ -76,10 +76,14 @@ ICO_SIZES = (16, 24, 32, 48, 64, 128, 256)
 # the tree still #includes it, but a drop-in replacement should stay drop-in.
 XPM_SYMBOL = "linux_icon_chromium_32_xpm"
 
-# The silhouette's fill, the colour the one-colour XPM uses. Asserted against the
-# SVG at run time rather than trusted, so a recoloured logo cannot leave the XPM
-# behind.
-FLAT_FILL = "#7B8DE4"
+# The silhouette's base fill, the colour the one-colour XPM and the monochrome
+# tray icon use. Asserted against the SVG at run time rather than trusted, so a
+# recoloured logo cannot leave them behind.
+FLAT_FILL = "#8E9EEC"
+
+# IDR_STATUS_TRAY_ICON (macOS only), rendered as the silhouette in FLAT_FILL:
+# the camo's dark patches would turn a 22px tray icon into noise.
+MONO_PNG = ("chromium/product_logo_22_mono.png", 22)
 
 # Every PNG in the branding tree, as {path relative to chrome/app/theme/: size}.
 BRANDING_PNGS = {
@@ -90,9 +94,6 @@ BRANDING_PNGS = {
     "chromium/product_logo_64.png": 64,
     "chromium/product_logo_128.png": 128,
     "chromium/product_logo_256.png": 256,
-    # IDR_STATUS_TRAY_ICON (macOS only). The camo tints are too close to the
-    # base to show at 22px, so the mark reads as one colour there as-is.
-    "chromium/product_logo_22_mono.png": 22,
     # is_linux takes these for IDR_PRODUCT_LOGO_{64,128,256} and the installer.
     "chromium/linux/product_logo_24.png": 24,
     "chromium/linux/product_logo_48.png": 48,
@@ -145,6 +146,18 @@ def _square_png(size: int) -> bytes:
     return buf.getvalue()
 
 
+def _mono_png(size: int) -> bytes:
+    """The mark's silhouette in FLAT_FILL, keeping its anti-aliased alpha."""
+    from PIL import Image
+
+    alpha = _square_image(size).getchannel("A")
+    mono = Image.new("RGBA", (size, size), FLAT_FILL)
+    mono.putalpha(alpha)
+    buf = io.BytesIO()
+    mono.save(buf, format="PNG", optimize=True)
+    return buf.getvalue()
+
+
 def _square_image(size: int):
     from PIL import Image
 
@@ -154,7 +167,7 @@ def _square_image(size: int):
 def _viewbox() -> tuple[float, float]:
     import re
 
-    match = re.search(r'viewBox="0 0 ([\d.]+) ([\d.]+)"', SOURCE_SVG.read_text())
+    match = re.search(r'viewBox="-?[\d.]+ -?[\d.]+ ([\d.]+) ([\d.]+)"', SOURCE_SVG.read_text())
     if not match:
         raise SystemExit(f"ERROR: no parsable viewBox in {SOURCE_SVG}")
     return float(match.group(1)), float(match.group(2))
@@ -177,22 +190,23 @@ def _square_svg(extent: int) -> bytes:
             "Set FLAT_FILL in generate-branding.py to the logo's fill."
         )
 
-    # Every layer: the silhouette and the camo paths over it.
-    body = re.findall(r"<path\b.*?/>", source, re.S)
-    if not body:
-        raise SystemExit(f"ERROR: no <path> in {SOURCE_SVG}")
+    # The mark nested whole, with its own viewBox: its defs (clip paths,
+    # gradients) and a viewBox that does not start at 0 0 both survive.
+    match = re.search(r"<svg\b[^>]*?(viewBox=\"[^\"]*\")[^>]*>(.*)</svg>", source, re.S)
+    if not match:
+        raise SystemExit(f"ERROR: no <svg> element in {SOURCE_SVG}")
+    viewbox, body = match.groups()
 
     box = extent * (1 - 2 * MARGIN)
     scale = min(box / src_w, box / src_h)
-    dx = (extent - src_w * scale) / 2
-    dy = (extent - src_h * scale) / 2
+    width, height = src_w * scale, src_h * scale
 
     return (
         '<svg xmlns="http://www.w3.org/2000/svg" '
         f'width="{extent}" height="{extent}" viewBox="0 0 {extent} {extent}">\n'
-        f'  <g transform="translate({dx:.4f} {dy:.4f}) scale({scale:.6f})">\n'
-        + "".join(f"    {path}\n" for path in body)
-        + "  </g>\n</svg>\n"
+        f'  <svg x="{(extent - width) / 2:.4f}" y="{(extent - height) / 2:.4f}" '
+        f'width="{width:.4f}" height="{height:.4f}" {viewbox}>{body}</svg>\n'
+        "</svg>\n"
     ).encode()
 
 
@@ -245,6 +259,7 @@ def build() -> dict:
 
     for rel, size in BRANDING_PNGS.items():
         desired[BRANDING_DIR / rel] = _square_png(size)
+    desired[BRANDING_DIR / MONO_PNG[0]] = _mono_png(MONO_PNG[1])
 
     # Raw-SVG resources: IDR_PRODUCT_LOGO_SVG and IDR_PRODUCT_LOGO_ANIMATION_SVG.
     # The animation one is replaced by a static mark on purpose -- it is the
