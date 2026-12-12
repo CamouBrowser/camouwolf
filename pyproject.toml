@@ -5,8 +5,8 @@
 # This package is that launcher under its own name, laid out as camoucore's
 # RELEASING.md, "The wrapper packages", says:
 #
-#   * camouwolf/: `import camouwolf` re-exports camoucore.camouwolf, and one
-#     stub per public submodule replaces itself with camoucore's, so
+#   * camouwolf/: `import camouwolf` re-exports camoucore.camouwolf, and its
+#     __init__.py resolves every submodule to camoucore's, so
 #     `camouwolf.sync_api is camoucore.camouwolf.sync_api`;
 #   * an exact pin of the camoucore release it was tested with, so
 #     `pip install camouwolf` gets that release and nothing newer; and
@@ -41,12 +41,12 @@ classifiers = [
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 dependencies = [
-    "camoucore==0.6.4",
+    "camoucore==0.7.0",
 ]
 
 [project.optional-dependencies]
 geoip = [
-    "camoucore[geoip]==0.6.4",
+    "camoucore[geoip]==0.7.0",
 ]
 
 [project.scripts]
