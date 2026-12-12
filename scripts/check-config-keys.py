@@ -55,6 +55,8 @@ SCHEMA_COPY = LAUNCHER / "data" / "properties.json"
 LAUNCHER_FILES = [
     *(LAUNCHER / name for name in ("fpgen.yml", "clienthints.py", "fingerprints.py", "utils.py", "webgl.py")),
     core_dir() / "locales.py",
+    # The code the launchers share, which the launcher above calls into.
+    *(core_dir() / "launcher" / name for name in ("fingerprints.py", "utils.py")),
 ]
 
 # Keys the launcher uses between its own modules and removes before the config
@@ -65,8 +67,8 @@ LAUNCHER_INTERNAL = {
     "locale:language": "locales.py -> utils.py: becomes navigator.languages and --lang",
     "locale:region": "locales.py -> utils.py: becomes navigator.languages and --lang",
     "locale:script": "locales.py -> utils.py: locale normalization",
-    "window.innerWidth": "fingerprints.py: clamped beside outerWidth, dropped before the config is sent",
-    "window.innerHeight": "fingerprints.py: clamped beside outerHeight, dropped before the config is sent",
+    "window.innerWidth": "launcher/fingerprints.py: clamped beside outerWidth, dropped before the config is sent",
+    "window.innerHeight": "launcher/fingerprints.py: clamped beside outerHeight, dropped before the config is sent",
 }
 
 # What a config key looks like: a dotted or colon-separated name in one of the
@@ -144,7 +146,7 @@ def written_keys(known: set[str]) -> dict[str, set[str]]:
     """
     found: dict[str, set[str]] = {}
     for path in LAUNCHER_FILES:
-        rel = str(path.relative_to(REPO)) if path.is_relative_to(REPO) else f"camoucore/{path.name}"
+        rel = str(path.relative_to(REPO)) if path.is_relative_to(REPO) else str(path.relative_to(core_dir().parent))
         if path.suffix == ".yml":
             # Mapping values, without a YAML dependency: `  field: some.key`.
             for line in path.read_text().splitlines():
