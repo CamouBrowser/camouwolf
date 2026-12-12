@@ -1,7 +1,9 @@
 """Self-tests for the pipeline: the parts that decide what a run means.
 
-No browser. The two suite-version tests read public release metadata from
-GitHub; everything else is offline. Run with `python -m pytest ci/tests`.
+No browser. The suite-version test reads public release metadata from GitHub;
+everything else is offline. The stages shared with Camoufox (results, the
+summary, sundial, version resolution, the pytest plumbing) are tested where they
+live, in camoucore's browser-ci/tests. Run with `python -m pytest ci/tests`.
 """
 
 from __future__ import annotations
@@ -18,34 +20,13 @@ from pathlib import Path
 import pytest
 import yaml
 
-from ci import _pytest as pytest_helpers
-from ci import launcher_data, release, results, run_build, run_build_tester, run_install, run_playwright, summarize, targets, versions
-from ci._util import BINARY_ENV, REPO_ROOT, binary_from, read_upstream_sh
+from ci import launcher_data, release, run_build, run_build_tester, run_install, run_playwright, summarize, targets, versions
+from ci._util import REPO_ROOT, read_upstream_sh
 from ci.pw_camouwolf_plugin import load_skiplist, merge_launch, parse_shard, shard_of, skip_reason
 from ci.run_prepare import is_transient
 from ci.run_skiplist_audit import targets as audit_targets
 
 WORKFLOWS = sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml"))
-
-
-# ---------------------------------------------------------------- the binary
-
-
-def test_binary_has_no_default(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv(BINARY_ENV, raising=False)
-    with pytest.raises(FileNotFoundError):
-        binary_from(None)
-
-
-def test_binary_from_env_and_argument(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    one, two = tmp_path / "one", tmp_path / "two"
-    one.write_text("")
-    two.write_text("")
-    monkeypatch.setenv(BINARY_ENV, str(one))
-    assert binary_from(None) == one
-    assert binary_from(two) == two  # the argument wins
-    with pytest.raises(FileNotFoundError):
-        binary_from(tmp_path / "missing")
 
 
 # --------------------------------------------------------------- the plugin
@@ -168,14 +149,6 @@ def test_audit_reports_patterns_it_cannot_run() -> None:
 # ------------------------------------------------------------------ versions
 
 
-def test_suite_never_runs_ahead_of_the_browser() -> None:
-    up = read_upstream_sh()
-    resolved = versions.resolve(browser_version=up["version"])
-    assert versions.parse_version(resolved["playwright_chromium"]) <= versions.parse_version(up["version"])
-    older = versions.resolve(browser_version="148.0.7778.96")
-    assert older["playwright_tag"] == "v1.60.0"
-
-
 def test_suite_respects_the_launchers_playwright_ceiling() -> None:
     peer = json.loads((REPO_ROOT / "npm" / "package.json").read_text())["peerDependencies"]["playwright-core"]
     ceiling = re.fullmatch(r"<(\d+)\.(\d+)", peer)
@@ -186,67 +159,6 @@ def test_suite_respects_the_launchers_playwright_ceiling() -> None:
 
 def test_upstream_sh_is_coherent() -> None:
     assert release.problems() == []
-
-
-# -------------------------------------------------------------------- junit
-
-
-def test_junit_outcomes(tmp_path: Path) -> None:
-    junit = tmp_path / "j.xml"
-    junit.write_text(
-        '<testsuites><testsuite>'
-        '<testcase classname="tests.async.test_a" name="test_ok[chromium]"/>'
-        '<testcase classname="tests.async.test_a" name="test_bad"><failure message="x"/></testcase>'
-        '<testcase classname="tests.async.test_a" name="test_err"><error message="x"/></testcase>'
-        '<testcase classname="tests.async.test_a" name="test_skip"><skipped/></testcase>'
-        '</testsuite></testsuites>'
-    )
-    outcomes = pytest_helpers.parse_junit(junit)
-    assert sorted(outcomes.values()) == ["error", "fail", "pass", "skip"]
-    assert pytest_helpers.parse_junit(tmp_path / "missing.xml") == {}
-
-
-# ------------------------------------------------------------------- results
-
-
-def test_a_failure_is_never_upgraded_within_a_gate() -> None:
-    gate = results.GateResult(gate="g")
-    gate.record("t", results.FAIL)
-    gate.record("t", results.PASS)
-    gate.record("u", results.PASS)
-    gate.record("u", results.ERROR)
-    assert gate.tests == {"t": results.FAIL, "u": results.ERROR}
-
-
-def test_summary_fails_on_a_missing_required_suite(tmp_path: Path) -> None:
-    results.GateResult(gate="patch_guards").finish(results.PASS).save(tmp_path)
-    code = summarize.main(["--results-dir", str(tmp_path), "--require", "patch_guards", "playwright",
-                           "--markdown", str(tmp_path / "s.md"), "--out", str(tmp_path / "s.json")])
-    assert code == 1
-    assert "playwright" in (tmp_path / "s.md").read_text()
-    assert summarize.main(["--results-dir", str(tmp_path), "--require", "patch_guards",
-                           "--markdown", str(tmp_path / "s.md"), "--out", str(tmp_path / "s.json")]) == 0
-
-
-def test_summary_merges_shards(tmp_path: Path) -> None:
-    for index, outcome in ((1, results.PASS), (2, results.FAIL)):
-        gate = results.GateResult(gate=f"playwright-{index}of2")
-        gate.record(f"t{index}", outcome)
-        gate.metrics.update(tag="v1")
-        gate.finish(outcome).save(tmp_path)
-    merged = summarize.merge_shards(results.load_all(tmp_path))
-    assert set(merged) == {"playwright"}
-    assert merged["playwright"]["tests"] == {"t1": results.PASS, "t2": results.FAIL}
-    assert merged["playwright"]["metrics"]["shards"] == 2 and merged["playwright"]["metrics"]["tag"] == "v1"
-    assert merged["playwright"]["status"] == results.FAIL
-
-
-def test_summary_treats_a_failed_suite_as_a_failure(tmp_path: Path) -> None:
-    gate = results.GateResult(gate="build_tester")
-    gate.record("x", results.FAIL)
-    gate.finish(results.FAIL).save(tmp_path)
-    assert summarize.main(["--results-dir", str(tmp_path), "--require", "build_tester",
-                           "--markdown", str(tmp_path / "s.md"), "--out", str(tmp_path / "s.json")]) == 1
 
 
 # ------------------------------------------------------------- the playwright runner
@@ -536,33 +448,6 @@ def test_branch_protection_names_the_gate_job() -> None:
     assert set(contexts) <= names
 
 
-def test_sundial_only_publishes_whitelisted_keys() -> None:
-    from ci import run_sundial
-
-    with pytest.raises(Exception):
-        run_sundial._assert_publishable({"grade": "A", "vector_name": "x"})
-    assert run_sundial.is_enabled({"enabled": True}) and not run_sundial.is_enabled({})
-
-
-def test_a_timed_out_command_takes_its_children_with_it(tmp_path: Path) -> None:
-    import os
-    import time
-
-    from ci._util import run
-
-    pidfile = tmp_path / "pid"
-    result = run(["sh", "-c", f"sleep 60 & echo $! > {pidfile}; wait"], timeout=1, kill_group=True)
-    assert result.code == 124
-    child = int(pidfile.read_text())
-    for _ in range(50):
-        try:
-            os.kill(child, 0)
-        except ProcessLookupError:
-            return
-        time.sleep(0.1)
-    raise AssertionError("the grandchild outlived the timeout")
-
-
 def _patch_apis():
     spec = importlib.util.spec_from_file_location("patch_apis", REPO_ROOT / "scripts" / "check-patch-apis.py")
     assert spec and spec.loader
@@ -781,3 +666,14 @@ def test_dead_patch_check_applies_the_series_in_order(tmp_path: Path) -> None:
 
     names = [patch("1.patch", 3, "one\n"), patch("2.patch", 4, "two\n"), patch("3.patch", 15, "three\n")]
     assert [v for _, v, _ in dead.check_series(src, names, patches)] == ["OK", "DEAD", "OK"]
+
+
+def test_the_checked_in_tree_holds_no_driver_code():
+    # The offline half of ci/check_no_driver.py (the other half reads
+    # camoucore's module list at the pin): every tracked file, including the
+    # wrapper's __init__.py and ci/_bootstrap.py, which must be camoucore's.
+    from ci.check_no_driver import violations
+
+    tracked = subprocess.run(["git", "ls-files"], cwd=REPO_ROOT, check=True,
+                             capture_output=True, text=True).stdout.splitlines()
+    assert violations(tracked) == []
