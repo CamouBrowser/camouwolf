@@ -44,7 +44,7 @@ rules:
         - ci/run_playwright.py
         - ci/run_skiplist_audit.py
         - ci/run_build_tester.py
-        - ci/run_sundial.py
+        - ci/_util.py  # sundial opens its browser in a hook here
         - ci/run_install.py
         - ci/run_native.py
       pattern: 'private_display\('

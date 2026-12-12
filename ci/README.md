@@ -83,10 +83,11 @@ published there in the one `camoucore` package (PyPI and npm), as
 `camoucore.camouwolf` (npm: `camoucore/camouwolf`). Launcher changes
 (fingerprints, the CLI, the MCP server) go to camoucore, whose CI runs the
 launcher's own tests. The static job's `python3 -m ci.check_no_driver` fails a
-pull request that adds `python/`, `typescript/`, a `camouwolf/` module that is
-more than an alias stub, or Python or TypeScript outside `browser/`, `ci/`,
-`.github/`, `scripts/` and `tests/`; and a test that imports
-`camouwolf.<module>` for a module the wrapper does not alias (core modules
+pull request that adds `python/`, `typescript/`, any `camouwolf/` module but its
+`__init__.py` (camoucore's `wrapper-init.py`, byte for byte) and `__main__.py`,
+or Python or TypeScript outside `browser/`, `ci/`, `.github/`, `scripts/` and
+`tests/`; and a test that imports `camouwolf.<module>` for a module
+camoucore.camouwolf does not have (core modules
 such as `virtdisplay` are `camoucore.<module>`).
 
 What this repository releases is the `camouwolf` package on PyPI and npm, a
@@ -97,7 +98,7 @@ What this repository releases is the `camouwolf` package on PyPI and npm, a
 | File | What it is |
 |---|---|
 | [`pyproject.toml`](../pyproject.toml) | `camouwolf` on PyPI: depends on `camoucore==X.Y.Z` (and `camoucore[geoip]==X.Y.Z` for the `geoip` extra); the `camouwolf` console script is `camoucore.camouwolf.__main__:cli` |
-| [`camouwolf/`](../camouwolf) | `import camouwolf` re-exports `camoucore.camouwolf`; one stub per public submodule makes `camouwolf.<m>` the same module as `camoucore.camouwolf.<m>`; `__main__.py` makes `python -m camouwolf` the CLI. A new camoucore module needs a stub here (`ci/check_wrapper.py` fails without one) |
+| [`camouwolf/`](../camouwolf) | `import camouwolf` re-exports `camoucore.camouwolf`; `__init__.py` (camoucore's `browser-ci/src/camou_browser_ci/wrapper-init.py`, byte for byte) makes every `camouwolf.<m>` the same module as `camoucore.camouwolf.<m>`, so a new camoucore module needs nothing here; `__main__.py` makes `python -m camouwolf` the CLI |
 | [`npm/`](../npm) | `camouwolf` on npm: depends on `camoucore` `X.Y.Z` with a `playwright-core` peer; `index.js` re-exports `camoucore/camouwolf` and the `camouwolf` bin imports `camoucore/camouwolf/cli.js` |
 | [`camouwolf_pin/browser-pin.json`](../camouwolf_pin/browser-pin.json) and `npm/camouwolf_pin/browser-pin.json` | The browser release the wrapper ships with, byte-identical copies. `{}` in the checkout; `ci.release stamp` writes both in `release.yml`. The launcher reads it as `importlib.resources.files("camouwolf_pin") / "browser-pin.json"` (Python) or `camouwolf/camouwolf_pin/browser-pin.json` (npm) |
 | `camouwolf/LICENSE`, `npm/LICENSE` | MIT, the wrapper's licence. The browser sources stay under the root licence, which neither package ships |

@@ -675,10 +675,12 @@ def check_page(page: Any, server: Server, claimed: Dict[str, Any], served: Optio
     return results, identity
 
 
-def new_context(browser: Any, variant: Dict[str, Any], memory: float) -> tuple:
+def new_context(browser: Any, variant: Dict[str, Any], memory: float, cores: int) -> tuple:
     """A context NewContext draws its own identity for, with that identity and
     its language list, as the browser was handed them. Its draws carry
-    `memory`, so an identity copied from the launch shows."""
+    `memory`, so an identity copied from the launch shows, beside the browser's
+    `cores`, which a context keeps, so the launcher has no reason to draw
+    memory again."""
     launcher = import_launcher()
     sync_api = launcher.sync_api
     utils = importlib.import_module(f"{launcher.__name__}.utils")
@@ -687,6 +689,7 @@ def new_context(browser: Any, variant: Dict[str, Any], memory: float) -> tuple:
     def drawn(*args: Any, **kwargs: Any) -> Dict[str, Any]:
         fingerprint = copy.deepcopy(generate(*args, **kwargs))
         fingerprint["navigator"]["deviceMemory"] = memory
+        fingerprint["navigator"]["hardwareConcurrency"] = cores
         return fingerprint
     handed: List[tuple] = []
     params = sync_api.set_context_identity_params
@@ -730,7 +733,8 @@ def run_profile(playwright: Any, binary: Path, server: Server, os_name: str, ind
     try:
         browser = import_launcher().NewBrowser(playwright, from_options=options)
         memory = 4 if claimed.get("navigator.deviceMemory") == 8 else 8
-        context, identity, languages = new_context(browser, context_variant, memory)
+        context, identity, languages = new_context(browser, context_variant, memory,
+                                                 claimed["navigator.hardwareConcurrency"])
         launched, profile["identity"] = check_page(browser.new_page(no_viewport=True), server, claimed,
                                                    served_languages(options), os_name)
         own, profile["context_identity"] = check_page(context.new_page(), server, identity, languages, os_name)

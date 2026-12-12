@@ -92,7 +92,7 @@ environment variables, so there is no injected JavaScript for a page to find.
 | `browser/bundle/` | Per-OS fontconfig and fonts shipped beside the binary. |
 | `browser/scripts/` | `build.sh`, `fetch-sources.sh` (a mirror of only the files the series touches), `mkpatch.py`, `apply-patches.sh`, `generate-branding.py`. |
 | `scripts/` | Patch checkers (`check-*.py`), `build-camouwolf-incremental.sh`, `release-camouwolf.sh` (packaging). |
-| `pyproject.toml`, `camouwolf/`, `camouwolf_pin/` | The `camouwolf` PyPI package: a release wrapper over camoucore's launcher, `camoucore.camouwolf` (it draws an identity with fpgen, checks it for coherence, launches the binary through Playwright). One stub per public module, an exact camoucore pin, and `camouwolf_pin/browser-pin.json`. No launcher code: `ci/check_no_driver.py` fails on any. |
+| `pyproject.toml`, `camouwolf/`, `camouwolf_pin/` | The `camouwolf` PyPI package: a release wrapper over camoucore's launcher, `camoucore.camouwolf` (it draws an identity with fpgen, checks it for coherence, launches the binary through Playwright). One alias `__init__.py` for every module, an exact camoucore pin, and `camouwolf_pin/browser-pin.json`. No launcher code: `ci/check_no_driver.py` fails on any. |
 | `npm/` | The `camouwolf` npm package, the same wrapper over `camoucore/camouwolf`. |
 | `ci/driver-ref` | When present, the camoucore git ref CI installs instead of the pinned release; the release refuses while it is set. |
 | `tests/` | `build-tester/` (what a page reads against what was claimed), `native/` (settled decisions, leaks, crash recovery), `playwright/` (Camouwolf's own Playwright tests). |
