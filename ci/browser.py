@@ -20,23 +20,25 @@ import contextlib
 import os
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
-from ._util import REPO_ROOT, log
+from ._util import log
 
-LAUNCHER_SRC = REPO_ROOT / "python" / "src"
 OZONE = "--ozone-platform=x11"
 
 
 def import_launcher():
-    """The in-tree `camouwolf` package, whatever is installed."""
-    src = str(LAUNCHER_SRC)
-    if src not in sys.path:
-        sys.path.insert(0, src)
-    import camouwolf  # noqa: PLC0415
+    """The `camouwolf` launcher: the release wrapper over camoucore.camouwolf.
 
+    camoucore must be installed (python3 -m ci.driver); the wrapper is this
+    checkout's camouwolf/ when the repository is on sys.path, or the installed one.
+    """
+    try:
+        import camouwolf  # noqa: PLC0415
+    except ImportError as err:
+        raise RuntimeError(f"the camouwolf driver is not installed ({err}): run "
+                           "`python3 -m ci.driver --venv <this interpreter's venv>`") from err
     return camouwolf
 
 

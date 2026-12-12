@@ -41,5 +41,5 @@
 __pycache__/
 *.egg-info/
 .pytest_cache/
-/typescript/dist/
+/dist/
 *.tgz

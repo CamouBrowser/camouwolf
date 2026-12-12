@@ -79,6 +79,21 @@ BANNED: list[tuple[str, str]] = [
         "FindDict()/FindList()/TakeDict() return the new types.",
     ),
     (
+        r"\b__u?int128(_t)?\b",
+        "absl::uint128 (third_party/abseil-cpp/absl/numeric/int128.h) — a "
+        "32-bit target (Windows i686) has no native 128-bit integer.",
+    ),
+    (
+        r"\.(Substring|StartsWith)\(",
+        "String::substr / String::starts_with — blink::String took the "
+        "std::string spellings (find, contains, substr, starts_with).",
+    ),
+    (
+        r"\bIsASCII[A-Z]\w*\(",
+        "IsAsciiAlpha / IsAsciiAlphanumeric / ... — WTF spells Ascii in "
+        "camel case.",
+    ),
+    (
         r"DEFINE_THREAD_SAFE_STATIC_LOCAL\([^)]*String[^)]*CamouwolfConfig",
         "assignment in the constructor — caching a spoofed value in a function "
         "local static pins the FIRST object's value for the process lifetime.",
@@ -185,6 +200,57 @@ def check_banned() -> list[str]:
                         f"{label}: uses {name} without #include \"{header}\" "
                         f"(directly or via its own header) — {why}"
                     )
+    return problems
+
+
+# Headers that exist only on POSIX: included on Windows they fail the compile.
+POSIX_ONLY_INCLUDE = re.compile(
+    r'^\s*#include\s+[<"](base/file_descriptor_store\.h|base/posix/[^">]+|'
+    r'sys/mman\.h|unistd\.h)[">]'
+)
+POSIX_GUARD = re.compile(
+    r"^\s*#\s*if.*BUILDFLAG\(IS_(POSIX|LINUX|CHROMEOS|MAC|APPLE|ANDROID|FUCHSIA)\)"
+)
+
+
+def unguarded_posix_includes(lines: list[tuple[bool, str]]) -> list[str]:
+    """Added POSIX-only includes with no platform #if open above them.
+
+    `lines` is one hunk's new side, or a whole file, as (added, text).
+    """
+    stack: list[bool] = []
+    out = []
+    for added, line in lines:
+        if re.match(r"^\s*#\s*if", line):
+            stack.append(bool(POSIX_GUARD.match(line)))
+        elif re.match(r"^\s*#\s*endif", line) and stack:
+            stack.pop()
+        elif added and POSIX_ONLY_INCLUDE.match(line) and not any(stack):
+            out.append(line.strip())
+    return out
+
+
+def check_platform_includes() -> list[str]:
+    problems = []
+    for patch in sorted(PATCHES.glob("*.patch")):
+        hunk: list[tuple[bool, str]] = []
+        for line in patch.read_text().splitlines() + ["@@"]:
+            if line.startswith(("@@", "diff --git")):
+                problems += [
+                    f"{patch.name}: `{i}` outside a POSIX #if"
+                    for i in unguarded_posix_includes(hunk)
+                ]
+                hunk = []
+            elif line.startswith(("+", " ")) and not line.startswith("+++"):
+                hunk.append((line[0] == "+", line[1:]))
+    if ADDITIONS.is_dir():
+        for src in sorted(ADDITIONS.rglob("*")):
+            if src.suffix in {".h", ".cc", ".cpp"}:
+                lines = [(True, line) for line in src.read_text().splitlines()]
+                problems += [
+                    f"{src.relative_to(REPO)}: `{i}` outside a POSIX #if"
+                    for i in unguarded_posix_includes(lines)
+                ]
     return problems
 
 
@@ -307,16 +373,36 @@ def check_includes(
     checked = skipped = 0
     deps_roots = deps_managed_roots(version, cache, offline)
 
+    # Files an additions tree installs. camouwolf<lib> mirrors third_party/<lib>,
+    # whose sources include through their own include dirs, so any trailing part
+    # of the path names the file.
+    provided = set()
+    for d in ADDITIONS.iterdir():
+        for f in d.rglob("*") if d.is_dir() else ():
+            parts = f.relative_to(d).parts
+            provided.update("/".join(parts[i:]) for i in range(len(parts)))
+            if d.name.startswith("camouwolf"):
+                provided.add(f"third_party/{d.name.removeprefix('camouwolf')}/" + "/".join(parts))
+
     for patch in sorted(PATCHES.glob("*.patch")):
-        for _, line in added_lines(patch.read_text()):
-            match = INCLUDE_RE.match(line)
+        target = ""
+        for line in patch.read_text().splitlines():
+            if line.startswith("+++ "):
+                target = line[4:].removeprefix("b/")
+                continue
+            if not line.startswith("+"):
+                continue
+            match = INCLUDE_RE.match(line[1:])
             if not match:
                 continue
             path = match.group(1)
 
             # Ours, by definition not upstream yet.
-            if "camouwolf" in path:
+            if "camouwolf" in path or path in provided:
                 continue
+            # Skia includes from its own root.
+            if target.startswith("third_party/skia/") and not path.startswith("third_party/"):
+                path = "third_party/skia/" + path
             if path.startswith(GENERATED_PREFIXES) or path.endswith(GENERATED_SUFFIXES):
                 skipped += 1
                 continue
@@ -338,7 +424,9 @@ def check_includes(
             # No checkout. A header under a DEPS-managed root lives in another
             # repo entirely, so googlesource's chromium/src does not have it and
             # a 404 would be meaningless.
-            if any(lookup == r or lookup.startswith(r + "/") for r in deps_roots):
+            if any(lookup == r or lookup.startswith(r + "/") for r in deps_roots) and not (
+                REPO / "browser" / ".pristine" / version / lookup
+            ).exists():
                 skipped += 1
                 continue
 
@@ -538,7 +626,7 @@ def main() -> int:
     version = pinned_version()
     print(f"== patch API check vs Chromium {version}\n")
 
-    banned = check_banned()
+    banned = check_banned() + check_platform_includes()
     print(f"-- banned spellings ({len(BANNED)} rules)")
     if banned:
         for problem in banned:

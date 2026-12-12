@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write python/src/camouwolf/data/chrome-languages.json from a Chromium tree.
+"""Write the launcher's data/chrome-languages.json, in a camoucore checkout, from a Chromium tree.
 
 Chrome keeps one default language list per UI language (IDS_ACCEPT_LANGUAGES
 in components/strings/components_locale_settings_*.xtb): German is
@@ -13,9 +13,10 @@ This runs Chromium's own generator (generate_incognito_language_list_map.py)
 and converts its header, so the table is exactly what the pinned build
 compiled. Rerun it when the Chromium pin moves:
 
-    scripts/gen-chrome-languages.py <chromium>/src
+    scripts/gen-chrome-languages.py <chromium>/src [--camoucore DIR]
 """
 
+import argparse
 import json
 import re
 import subprocess
@@ -24,7 +25,8 @@ import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-OUT = REPO / 'python' / 'src' / 'camouwolf' / 'data' / 'chrome-languages.json'
+sys.path.insert(0, str(REPO))
+from ci.launcher_data import add_camoucore_argument, camoucore_launcher_source  # noqa: E402
 GENERATOR = Path('components/language/core/browser/generate_incognito_language_list_map.py')
 GRD = Path('components/components_locale_settings.grd')
 # language_prefs.h kFallbackInputMethodLocale: the key whose list is appended
@@ -34,10 +36,12 @@ ENTRY = re.compile(r'^\s*\{"([^"]+)", "([^"]+)"\},$')
 
 
 def main() -> int:
-    if len(sys.argv) != 2:
-        print(__doc__, file=sys.stderr)
-        return 2
-    src = Path(sys.argv[1])
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('chromium_src', type=Path)
+    add_camoucore_argument(ap)
+    args = ap.parse_args()
+    src = args.chromium_src
+    out = camoucore_launcher_source(args.camoucore) / 'data' / 'chrome-languages.json'
     with tempfile.TemporaryDirectory() as tmp:
         header = Path(tmp) / 'map.h'
         subprocess.run([sys.executable, str(src / GENERATOR), str(src / GRD), str(header)], check=True)
@@ -49,8 +53,8 @@ def main() -> int:
     if FALLBACK not in lists:
         print(f'{FALLBACK} missing from the generated map', file=sys.stderr)
         return 1
-    OUT.write_text(json.dumps({'fallback': FALLBACK, 'lists': lists}, indent=1, sort_keys=True) + '\n')
-    print(f'{OUT.relative_to(REPO)}: {len(lists)} languages')
+    out.write_text(json.dumps({'fallback': FALLBACK, 'lists': lists}, indent=1, sort_keys=True) + '\n')
+    print(f'{out}: {len(lists)} languages')
     return 0
 
 

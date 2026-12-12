@@ -1,7 +1,9 @@
 """Self-tests for the pipeline: the parts that decide what a run means.
 
-No browser. The two suite-version tests read public release metadata from
-GitHub; everything else is offline. Run with `python -m pytest ci/tests`.
+No browser. The suite-version test reads public release metadata from GitHub;
+everything else is offline. The stages shared with Camoufox (results, the
+summary, sundial, version resolution, the pytest plumbing) are tested where they
+live, in camoucore's browser-ci/tests. Run with `python -m pytest ci/tests`.
 """
 
 from __future__ import annotations
@@ -18,34 +20,13 @@ from pathlib import Path
 import pytest
 import yaml
 
-from ci import _pytest as pytest_helpers
-from ci import release, results, run_build, run_build_tester, run_install, run_playwright, summarize, targets, versions
-from ci._util import BINARY_ENV, REPO_ROOT, binary_from, read_upstream_sh
+from ci import release, run_build, run_build_tester, run_install, run_playwright, summarize, targets, versions
+from ci._util import REPO_ROOT, read_upstream_sh
 from ci.pw_camouwolf_plugin import load_skiplist, merge_launch, parse_shard, shard_of, skip_reason
 from ci.run_prepare import is_transient
 from ci.run_skiplist_audit import targets as audit_targets
 
 WORKFLOWS = sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml"))
-
-
-# ---------------------------------------------------------------- the binary
-
-
-def test_binary_has_no_default(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv(BINARY_ENV, raising=False)
-    with pytest.raises(FileNotFoundError):
-        binary_from(None)
-
-
-def test_binary_from_env_and_argument(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    one, two = tmp_path / "one", tmp_path / "two"
-    one.write_text("")
-    two.write_text("")
-    monkeypatch.setenv(BINARY_ENV, str(one))
-    assert binary_from(None) == one
-    assert binary_from(two) == two  # the argument wins
-    with pytest.raises(FileNotFoundError):
-        binary_from(tmp_path / "missing")
 
 
 # --------------------------------------------------------------- the plugin
@@ -168,84 +149,16 @@ def test_audit_reports_patterns_it_cannot_run() -> None:
 # ------------------------------------------------------------------ versions
 
 
-def test_suite_never_runs_ahead_of_the_browser() -> None:
-    up = read_upstream_sh()
-    resolved = versions.resolve(browser_version=up["version"])
-    assert versions.parse_version(resolved["playwright_chromium"]) <= versions.parse_version(up["version"])
-    older = versions.resolve(browser_version="148.0.7778.96")
-    assert older["playwright_tag"] == "v1.60.0"
-
-
 def test_suite_respects_the_launchers_playwright_ceiling() -> None:
-    ceiling = re.search(r'playwright = "<(\d+)\.(\d+)"', (REPO_ROOT / "python" / "pyproject.toml").read_text())
-    assert ceiling
+    peer = json.loads((REPO_ROOT / "npm" / "package.json").read_text())["peerDependencies"]["playwright-core"]
+    ceiling = re.fullmatch(r"<(\d+)\.(\d+)", peer)
+    assert ceiling, peer
     tag = versions.resolve(browser_version="999.0.0.0")["playwright_tag"]
     assert tuple(int(x) for x in tag.lstrip("v").split(".")[:2]) < (int(ceiling.group(1)), int(ceiling.group(2)))
 
 
 def test_upstream_sh_is_coherent() -> None:
     assert release.problems() == []
-
-
-# -------------------------------------------------------------------- junit
-
-
-def test_junit_outcomes(tmp_path: Path) -> None:
-    junit = tmp_path / "j.xml"
-    junit.write_text(
-        '<testsuites><testsuite>'
-        '<testcase classname="tests.async.test_a" name="test_ok[chromium]"/>'
-        '<testcase classname="tests.async.test_a" name="test_bad"><failure message="x"/></testcase>'
-        '<testcase classname="tests.async.test_a" name="test_err"><error message="x"/></testcase>'
-        '<testcase classname="tests.async.test_a" name="test_skip"><skipped/></testcase>'
-        '</testsuite></testsuites>'
-    )
-    outcomes = pytest_helpers.parse_junit(junit)
-    assert sorted(outcomes.values()) == ["error", "fail", "pass", "skip"]
-    assert pytest_helpers.parse_junit(tmp_path / "missing.xml") == {}
-
-
-# ------------------------------------------------------------------- results
-
-
-def test_a_failure_is_never_upgraded_within_a_gate() -> None:
-    gate = results.GateResult(gate="g")
-    gate.record("t", results.FAIL)
-    gate.record("t", results.PASS)
-    gate.record("u", results.PASS)
-    gate.record("u", results.ERROR)
-    assert gate.tests == {"t": results.FAIL, "u": results.ERROR}
-
-
-def test_summary_fails_on_a_missing_required_suite(tmp_path: Path) -> None:
-    results.GateResult(gate="pythonlib").finish(results.PASS).save(tmp_path)
-    code = summarize.main(["--results-dir", str(tmp_path), "--require", "pythonlib", "playwright",
-                           "--markdown", str(tmp_path / "s.md"), "--out", str(tmp_path / "s.json")])
-    assert code == 1
-    assert "playwright" in (tmp_path / "s.md").read_text()
-    assert summarize.main(["--results-dir", str(tmp_path), "--require", "pythonlib",
-                           "--markdown", str(tmp_path / "s.md"), "--out", str(tmp_path / "s.json")]) == 0
-
-
-def test_summary_merges_shards(tmp_path: Path) -> None:
-    for index, outcome in ((1, results.PASS), (2, results.FAIL)):
-        gate = results.GateResult(gate=f"playwright-{index}of2")
-        gate.record(f"t{index}", outcome)
-        gate.metrics.update(tag="v1")
-        gate.finish(outcome).save(tmp_path)
-    merged = summarize.merge_shards(results.load_all(tmp_path))
-    assert set(merged) == {"playwright"}
-    assert merged["playwright"]["tests"] == {"t1": results.PASS, "t2": results.FAIL}
-    assert merged["playwright"]["metrics"]["shards"] == 2 and merged["playwright"]["metrics"]["tag"] == "v1"
-    assert merged["playwright"]["status"] == results.FAIL
-
-
-def test_summary_treats_a_failed_suite_as_a_failure(tmp_path: Path) -> None:
-    gate = results.GateResult(gate="build_tester")
-    gate.record("x", results.FAIL)
-    gate.finish(results.FAIL).save(tmp_path)
-    assert summarize.main(["--results-dir", str(tmp_path), "--require", "build_tester",
-                           "--markdown", str(tmp_path / "s.md"), "--out", str(tmp_path / "s.json")]) == 1
 
 
 # ------------------------------------------------------------- the playwright runner
@@ -334,12 +247,10 @@ def test_build_tester_flatten() -> None:
 
 
 def test_every_target_the_launchers_fetch_is_built_as_camoufox_releases() -> None:
-    import ast
+    # The installed launcher's (python3 -m ci.driver), through the wrapper, so
+    # it follows the matrix wherever camoucore keeps it.
+    from camouwolf.pkgman import OS_ARCH_MATRIX
 
-    # Read from the source: ci's tests run without the launcher installed.
-    pkgman = ast.parse((REPO_ROOT / "python" / "src" / "camouwolf" / "pkgman.py").read_text())
-    node = next(n for n in ast.walk(pkgman) if isinstance(n, ast.AnnAssign) and getattr(n.target, "id", "") == "OS_ARCH_MATRIX")
-    OS_ARCH_MATRIX = ast.literal_eval(node.value)
     # camoufox releases every launcher arch but Linux i686, which Chromium dropped.
     released = {f"{targets.OS_SHORT[t.os]}.{t.arch}" for t in targets.TARGETS.values() if t.enabled}
     fetched = {f"{os_short}.{arch}" for os_short, arches in OS_ARCH_MATRIX.items() for arch in arches}
@@ -366,6 +277,18 @@ def test_release_builds_every_enabled_target_but_the_tested_one() -> None:
     release = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "release.yml").read_text())
     assert "ci.targets --release-matrix" in json.dumps(release["jobs"]["plan"])
     assert release["jobs"]["build-browser"]["strategy"]["matrix"] == {"include": "${{ fromJSON(needs.plan.outputs.matrix) }}"}
+
+
+def test_the_launchers_wait_for_a_browser_release_that_failed() -> None:
+    import yaml
+
+    # GitHub marks publish-browser skipped when a browser build fails, so
+    # accepting a bare skip ships the launcher ahead of the build it pins.
+    release = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "release.yml").read_text())
+    gate = " ".join(release["jobs"]["publish-pypi"]["if"].split())
+    assert "needs.publish-browser.result == 'success'" in gate
+    for skip in re.findall(r"[^(|]*needs\.publish-browser\.result == 'skipped'[^)|]*", gate):
+        assert "!inputs.browser" in skip, gate
 
 
 def test_archive_name_matches_the_packaging_script() -> None:
@@ -434,14 +357,58 @@ def test_stable_refuses_a_published_version() -> None:
         release.plan_stable("0.1", [], [])
 
 
-def test_stamp_writes_both_packages(tmp_path: Path) -> None:
-    (tmp_path / "python").mkdir()
-    (tmp_path / "typescript").mkdir()
-    (tmp_path / "python" / "pyproject.toml").write_text('[tool.poetry]\nname = "camouwolf"\nversion = "0.1.0"\n')
-    (tmp_path / "typescript" / "package.json").write_text('{\n  "name": "camouwolf",\n  "version": "0.1.0"\n}\n')
-    release.stamp("0.1.0.dev3", "0.1.0-dev.3", tmp_path)
-    assert 'version = "0.1.0.dev3"' in (tmp_path / "python" / "pyproject.toml").read_text()
-    assert json.loads((tmp_path / "typescript" / "package.json").read_text())["version"] == "0.1.0-dev.3"
+def _wrapper_tree(root: Path, py_pin: str = "==0.6.4", npm_pin: str = "0.6.4") -> Path:
+    """A copy of the wrapper's manifests and pins, to stamp and check."""
+    (root / "npm" / "camouwolf_pin").mkdir(parents=True)
+    (root / "camouwolf_pin").mkdir()
+    (root / "ci").mkdir()
+    (root / "pyproject.toml").write_text(
+        f'[project]\nname = "camouwolf"\nversion = "0.1.0"\ndependencies = [\n    "camoucore{py_pin}",\n]\n'
+        f'[project.optional-dependencies]\ngeoip = [\n    "camoucore[geoip]{py_pin}",\n]\n'
+        '[project.scripts]\ncamouwolf = "camoucore.camouwolf.__main__:cli"\n')
+    (root / "npm" / "package.json").write_text(json.dumps({
+        "name": "camouwolf", "version": "0.1.0", "dependencies": {"camoucore": npm_pin},
+        "peerDependencies": {"playwright-core": "<1.63"}}, indent=2) + "\n")
+    for rel in release.PIN_PATHS:
+        (root / rel).write_text("{}\n")
+    return root
+
+
+def test_stamp_writes_both_packages_and_both_pins(tmp_path: Path) -> None:
+    root = _wrapper_tree(tmp_path)
+    release.stamp("0.1.0.dev3", "0.1.0-dev.3", "v158.0.8127.36-alpha.2", root)
+    assert 'version = "0.1.0.dev3"' in (root / "pyproject.toml").read_text()
+    assert json.loads((root / "npm" / "package.json").read_text())["version"] == "0.1.0-dev.3"
+    pins = {(root / rel).read_text() for rel in release.PIN_PATHS}
+    assert len(pins) == 1
+    assert json.loads(pins.pop()) == {"tag": "v158.0.8127.36-alpha.2", "repo": "CamouBrowser/camouwolf",
+                                      "repo_name": "Official", "version": "158.0.8127.36", "build": "alpha.2"}
+    assert release.driver_version(root) == "0.6.4"
+
+
+def test_a_stable_browser_tag_pins_its_numeric_build() -> None:
+    tag = release.browser_tag({"version": "158.0.8127.36", "release": "1"})
+    assert json.loads(release.pin_json(tag))["build"] == "1"
+
+
+def test_the_camoucore_pins_are_one_exact_version(tmp_path: Path) -> None:
+    assert release.driver_version(_wrapper_tree(tmp_path / "a")) == "0.6.4"
+    with pytest.raises(ValueError, match="pin one version"):
+        release.driver_version(_wrapper_tree(tmp_path / "b", npm_pin="0.6.3"))
+    with pytest.raises(ValueError, match="only ==X.Y.Z"):
+        release.driver_version(_wrapper_tree(tmp_path / "c", py_pin=">=0.6.4"))
+    root = _wrapper_tree(tmp_path / "d")
+    (root / release.PIN_PATHS[0]).write_text('{"tag": "x"}\n')
+    with pytest.raises(ValueError, match="one pin"):
+        release.driver_version(root)
+
+
+def test_no_wrapper_ships_while_ci_tested_another_camoucore(tmp_path: Path) -> None:
+    root = _wrapper_tree(tmp_path)
+    assert release.wrapper_blocker(root, published=lambda version: []) is None
+    assert "not published on npm" in release.wrapper_blocker(root, published=lambda version: ["npm"])
+    (root / "ci" / "driver-ref").write_text("# a comment\nabc123\n")
+    assert "ci/driver-ref names camoucore abc123" in release.wrapper_blocker(root, published=lambda version: [])
 
 
 def test_browser_tag() -> None:
@@ -484,39 +451,48 @@ def test_branch_protection_names_the_gate_job() -> None:
     assert set(contexts) <= names
 
 
-def test_sundial_only_publishes_whitelisted_keys() -> None:
-    from ci import run_sundial
-
-    with pytest.raises(Exception):
-        run_sundial._assert_publishable({"grade": "A", "vector_name": "x"})
-    assert run_sundial.is_enabled({"enabled": True}) and not run_sundial.is_enabled({})
-
-
-def test_a_timed_out_command_takes_its_children_with_it(tmp_path: Path) -> None:
-    import os
-    import time
-
-    from ci._util import run
-
-    pidfile = tmp_path / "pid"
-    result = run(["sh", "-c", f"sleep 60 & echo $! > {pidfile}; wait"], timeout=1, kill_group=True)
-    assert result.code == 124
-    child = int(pidfile.read_text())
-    for _ in range(50):
-        try:
-            os.kill(child, 0)
-        except ProcessLookupError:
-            return
-        time.sleep(0.1)
-    raise AssertionError("the grandchild outlived the timeout")
-
-
 def _patch_apis():
     spec = importlib.util.spec_from_file_location("patch_apis", REPO_ROOT / "scripts" / "check-patch-apis.py")
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+@pytest.mark.parametrize(
+    "line",
+    ['  return IsASCIIAlphanumeric(c);', '  s.Substring(0, 3);', '  if (s.StartsWith("gl_M")) {'],
+)
+def test_blink_string_spellings_that_no_longer_compile_are_flagged(monkeypatch: pytest.MonkeyPatch, line: str) -> None:
+    apis = _patch_apis()
+    monkeypatch.setattr(apis, "sources_to_scan", lambda: [("x.patch", f"+{line}\n")])
+    assert apis.check_banned()
+
+
+@pytest.mark.parametrize("line", ["  __uint128_t p = (__uint128_t)a * b;", "  unsigned __int128 p = 0;"])
+def test_a_native_128_bit_integer_is_flagged(monkeypatch: pytest.MonkeyPatch, line: str) -> None:
+    apis = _patch_apis()
+    monkeypatch.setattr(apis, "sources_to_scan", lambda: [("browser/additions/x.h", f"{line}\n")])
+    assert apis.check_banned()
+
+
+@pytest.mark.parametrize(
+    ("hunk", "flagged"),
+    [
+        (' #include "base/feature_list.h"\n+#include "base/file_descriptor_store.h"\n', True),
+        ('+#if BUILDFLAG(IS_WIN)\n+#include <unistd.h>\n+#endif\n', True),
+        ('+#if BUILDFLAG(IS_LINUX)\n+#include "base/file_descriptor_store.h"\n+#endif\n', False),
+        (' #if BUILDFLAG(IS_MAC)\n+#include <unistd.h>\n #endif\n', False),
+    ],
+)
+def test_a_posix_only_include_needs_a_platform_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hunk: str, flagged: bool
+) -> None:
+    apis = _patch_apis()
+    (tmp_path / "x.patch").write_text(f"diff --git a/x.cc b/x.cc\n--- a/x.cc\n+++ b/x.cc\n@@ -1,2 +1,3 @@\n{hunk}")
+    monkeypatch.setattr(apis, "PATCHES", tmp_path)
+    monkeypatch.setattr(apis, "ADDITIONS", tmp_path / "none")
+    assert bool(apis.check_platform_includes()) is flagged
 
 
 @pytest.mark.parametrize("code", [429, 503])
@@ -693,3 +669,14 @@ def test_dead_patch_check_applies_the_series_in_order(tmp_path: Path) -> None:
 
     names = [patch("1.patch", 3, "one\n"), patch("2.patch", 4, "two\n"), patch("3.patch", 15, "three\n")]
     assert [v for _, v, _ in dead.check_series(src, names, patches)] == ["OK", "DEAD", "OK"]
+
+
+def test_the_checked_in_tree_holds_no_driver_code():
+    # The offline half of ci/check_no_driver.py (the other half reads
+    # camoucore's module list at the pin): every tracked file, including the
+    # wrapper's __init__.py and ci/_bootstrap.py, which must be camoucore's.
+    from ci.check_no_driver import violations
+
+    tracked = subprocess.run(["git", "ls-files"], cwd=REPO_ROOT, check=True,
+                             capture_output=True, text=True).stdout.splitlines()
+    assert violations(tracked) == []

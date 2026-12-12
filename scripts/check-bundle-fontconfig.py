@@ -10,7 +10,7 @@ review:
     defaults for EVERY family, so the persona renders with the build machine's
     fonts and the leak looks like nothing at all. (Cost one build; cost this
     checker's author two.)
-  * `generate_fontconfig` (python/src/camouwolf/utils.py) rewrites one exact literal to point the
+  * `generate_fontconfig` (camoucore.camouwolf.utils) rewrites one exact literal to point the
     persona at an absolute font directory. Reflow that line and the rewrite
     silently no-ops, leaving `prefix="cwd"` to resolve against whatever the
     launcher's working directory happened to be.
@@ -40,7 +40,12 @@ import xml.etree.ElementTree as ET
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
 FONTCONFIG = REPO / "browser" / "bundle" / "fontconfig"
-BUNDLE_FONTS = REPO / "python" / "src" / "camouwolf" / "data" / "bundle-fonts.json"
+sys.path.insert(0, str(REPO))
+from ci.launcher_data import launcher_dir  # noqa: E402
+
+LAUNCHER = launcher_dir()
+BUNDLE_FONTS = LAUNCHER / "data" / "bundle-fonts.json"
+LAUNCHER_CONSTANTS = LAUNCHER / "launcher-constants.json"
 PERSONAS = ("linux", "macos", "windows")
 
 # The literal generate_fontconfig() replaces. Must match byte for byte.
@@ -67,6 +72,26 @@ def aliased_families(root: ET.Element) -> set[str]:
                     if s.text:
                         out.add(s.text.strip())
     return out
+
+
+def alias_targets(root: ET.Element) -> dict[str, str]:
+    """The family each aliased family is first rewritten to."""
+    out: dict[str, str] = {}
+    for match in root.iter("match"):
+        tests = [s.text.strip() for t in match.findall("test") if t.get("name") == "family"
+                 for s in t.findall("string") if s.text]
+        edits = [s.text.strip() for e in match.findall("edit") if e.get("name") == "family"
+                 for s in e.findall("string") if s.text]
+        for family in tests:
+            if edits:
+                out.setdefault(family, edits[0])
+    return out
+
+
+def essential_families(persona: str) -> set[str]:
+    """Families every machine of the persona's OS has (launcher-constants.json)."""
+    key = {"linux": "lin", "macos": "mac", "windows": "win"}[persona]
+    return set(json.loads(LAUNCHER_CONSTANTS.read_text(encoding="utf-8"))["essentialFonts"][key])
 
 
 def has_catch_all(root: ET.Element) -> bool:
@@ -138,6 +163,17 @@ def main() -> int:
                 problems.append(
                     f"{label}: Chromium's Linux build asks for {pref!r}, but this "
                     "persona neither aliases it nor carries it"
+                )
+        # The default generics render in the face that OS's own fontconfig
+        # picks, which every machine of it has: a page measures them first.
+        targets = alias_targets(root)
+        essential = essential_families(persona)
+        for pref in ("Times New Roman", "Arial", "Monospace"):
+            face = targets.get(pref, pref)
+            if face not in essential:
+                problems.append(
+                    f"{label}: {pref!r} renders as {face!r}, which is not a font "
+                    f"every {persona} machine has"
                 )
         notes.append(f"{len(carried)} families resolve from the bundle")
 

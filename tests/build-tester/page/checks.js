@@ -280,6 +280,18 @@ const buildTester = (() => {
         .map((key) => `${key}: top ${JSON.stringify(top[key])}, iframe ${JSON.stringify(frame[key])}`);
       return ok(bad.length === 0, bad.join("; "));
     });
+    lies.detachedScreenIsStock = attempt(() => {
+      // A detached frame's Screen has no window: stock reads 0 (24 for the depths, false for isExtended).
+      const holder = document.createElement("iframe");
+      document.body.appendChild(holder);
+      const detached = holder.contentWindow.screen;
+      holder.remove();
+      const want = { width: 0, height: 0, availWidth: 0, availHeight: 0, availLeft: 0, availTop: 0,
+                     colorDepth: 24, pixelDepth: 24, isExtended: false };
+      const bad = Object.keys(want).filter((key) => detached[key] !== want[key])
+        .map((key) => `${key}: ${JSON.stringify(detached[key])}`);
+      return ok(bad.length === 0, bad.join("; "));
+    });
 
     // ---- JS Engine: a Chrome identity on a Blink/V8 engine ----------------
     const engine = checks["JS Engine"] = {};
@@ -367,10 +379,23 @@ const buildTester = (() => {
     try {
       const devices = await navigator.mediaDevices.enumerateDevices();
       out.mediaDevices = devices.map((d) => d.kind);
+      // Stock builds every input as an InputDeviceInfo; its methods check the receiver.
+      out.mediaDeviceClasses = devices.map((d) => {
+        try { InputDeviceInfo.prototype.getCapabilities.call(d); return `${d.kind}:${d.constructor.name}:branded`; }
+        catch { return `${d.kind}:${d.constructor.name}`; }
+      });
     } catch (error) { out.mediaDevices = { error: String(error) }; }
     try {
       out.keyboard = navigator.keyboard ? Array.from((await navigator.keyboard.getLayoutMap()).entries()).map(([k, v]) => `${k}=${v}`) : null;
     } catch (error) { out.keyboard = { error: String(error) }; }
+    // A frame the keyboard-map permissions policy blocks is refused, as stock.
+    out.keyboardBlocked = await new Promise((resolve) => {
+      const frame = document.createElement("iframe");
+      frame.allow = "keyboard-map 'none'";
+      frame.onload = () => frame.contentWindow.navigator.keyboard.getLayoutMap()
+        .then(() => "resolved", (error) => error.name).then((outcome) => { frame.remove(); resolve(outcome); });
+      document.body.append(frame);
+    });
     try {
       out.fetchHeaders = await (await fetch("/headers?from=page")).json();
     } catch (error) { out.fetchHeaders = { error: String(error) }; }
@@ -422,12 +447,48 @@ const buildTester = (() => {
     return out;
   }
 
+  // The GLSL built-in constants that restate a getParameter() limit, which a
+  // shader compiles against: an array sized -1 unless the two agree fails to compile.
+  function shaderConstantMismatches(gl, essl3) {
+    const constants = [
+      ["gl_MaxVertexAttribs", gl.MAX_VERTEX_ATTRIBS, 1, true],
+      ["gl_MaxVertexUniformVectors", gl.MAX_VERTEX_UNIFORM_VECTORS, 1, true],
+      ["gl_MaxVaryingVectors", gl.MAX_VARYING_VECTORS, 1, !essl3],
+      ["gl_MaxVertexTextureImageUnits", gl.MAX_VERTEX_TEXTURE_IMAGE_UNITS, 1, true],
+      ["gl_MaxCombinedTextureImageUnits", gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS, 1, true],
+      ["gl_MaxTextureImageUnits", gl.MAX_TEXTURE_IMAGE_UNITS, 1, true],
+      ["gl_MaxFragmentUniformVectors", gl.MAX_FRAGMENT_UNIFORM_VECTORS, 1, true],
+      ["gl_MaxDrawBuffers", 0x8824, 1, essl3],
+      ["gl_MaxVertexOutputVectors", 0x9122, 4, essl3],
+      ["gl_MaxFragmentInputVectors", 0x9125, 4, essl3],
+      ["gl_MinProgramTexelOffset", 0x8904, 1, essl3],
+      ["gl_MaxProgramTexelOffset", 0x8905, 1, essl3],
+    ];
+    const bad = [];
+    for (const [name, pname, divisor, present] of constants) {
+      if (!present) continue;
+      // ANGLE divides the *_COMPONENTS limits by four in integers.
+      const value = Math.trunc(gl.getParameter(pname) / divisor);
+      const shader = gl.createShader(gl.VERTEX_SHADER);
+      gl.shaderSource(shader, `${essl3 ? "#version 300 es\n" : ""}void main() {
+        float agree[(${name} == ${value}) ? 1 : -1];
+        agree[0] = 0.0;
+        gl_Position = vec4(agree[0]);
+      }`);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) bad.push(`${name} is not ${value}`);
+      gl.deleteShader(shader);
+    }
+    return bad;
+  }
+
   // What needs the claimed values to know what to ask: WebGL parameters by
   // pname, font families by name, system colours by keyword.
   function probe(request) {
-    const out = { webglParameters: {}, webgl2Parameters: {}, fonts: {}, systemColors: {} };
+    const out = { webglParameters: {}, webgl2Parameters: {}, fonts: {}, systemColors: {}, shaderConstants: {} };
     for (const [type, key] of [["webgl", "webglParameters"], ["webgl2", "webgl2Parameters"]]) {
       const gl = document.createElement("canvas").getContext(type);
+      out.shaderConstants[type] = gl ? shaderConstantMismatches(gl, type === "webgl2") : ["no context"];
       for (const pname of request[key] || []) {
         try {
           const value = gl ? gl.getParameter(Number(pname)) : null;

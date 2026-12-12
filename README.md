@@ -40,8 +40,11 @@ with Camouwolf(os="windows", headless="virtual", humanize=True) as browser:
     page.goto("https://example.com")
 ```
 
-Every option is in [`python/README.md`](python/README.md); the TypeScript
-launcher takes the same options in camelCase.
+`pip install camouwolf` and `npm i camouwolf` install the launcher, which
+lives in [camoucore](https://github.com/CamouBrowser/camoucore) beside
+Camoufox's; this repository publishes the `camouwolf` packages as thin wrappers
+that pin it. Every option is in [camoucore's camouwolf docs](https://github.com/CamouBrowser/camoucore/blob/main/python/camouwolf/docs/README.md); the
+TypeScript launcher takes the same options in camelCase.
 
 ## Features
 
@@ -61,8 +64,8 @@ fingerprint in its own right.
 | Languages, `Intl` and the default locale | The identity's, matching `Accept-Language` | `0005`, `0026` |
 | Timezone | The identity's, or the proxy exit's with `geoip=True` | `0006` |
 | WebGL and WebGPU | One GPU fpgen recorded for Chrome on that OS, with its parameters, extensions and adapter | `0007`, `0008` |
-| Canvas and text metrics | Real pixels by default; seeded, deterministic noise with `canvas_noise=True` | `0009`, `0010`, `0037` |
-| Audio | The output device's sample rate, latency and channels, and a per-identity audio fingerprint | `0011`, `0027` |
+| Canvas readback | The host's pixels when the identity is on the host's OS, which claims the host's GPU where fpgen recorded it; Brave's per-site farbling on another OS (`canvas_noise` overrides) | `0037`, `0047` |
+| Audio device | The output device's sample rate, latency and channels | `0027` |
 | Fonts | The claimed OS's fonts, a per-identity subset, and its `system-ui` font | `0021`, `0022` |
 | Speech voices | The claimed OS's voices, which speak at a real engine's pace | `0012`, `0032` |
 | Microphones, cameras, speakers | OS-style labels and groups | `0013` |
@@ -71,6 +74,15 @@ fingerprint in its own right.
 | Touch points | The claimed device's digitizer | `0024` |
 | System colors, web platform features, editing and key bindings | The claimed OS's | `0019`, `0020`, `0029`, `0033` |
 | Windows math | `sin`, `cos` and `atan2` as Windows computes them | `0018` |
+| CPU arithmetic | Skia's drawing and Opus's encoding as the identity's CPU computes them: another x86 vendor's reciprocal estimates, or ARM's NEON code on an x86 host | `0048` |
+
+Left as stock Chromium has it, on purpose:
+
+| Trait | What a page sees | Why it is not spoofed |
+|---|---|---|
+| WebGL `readPixels` | What the GPU produces, the same on every read | Brave leaves it alone too, and stock Chrome does not perturb pixels ([`no-readback-noise`](ci/tribal-rules.yml)) |
+| Text widths | What the font really measures | A width no real installation produces is a fingerprint |
+| Audio render (`OfflineAudioContext`, `AnalyserNode`) | What the host CPU computes, the same in every context and launch | A noised value is one no real machine produces |
 
 ### Network
 
@@ -108,8 +120,8 @@ fingerprint in its own right.
 | Path | What it is |
 |---|---|
 | [`browser/`](browser/) | The patch series, the C++ config layer and the build scripts, pinned to a Chromium tag in `browser/upstream.sh`. Each patch is described in [`docs/PATCHES.md`](docs/PATCHES.md). |
-| [`python/`](python/README.md) | The `camouwolf` Python package, the reference launcher. |
-| [`typescript/`](typescript/) | The `camouwolf` npm package, a port of the Python launcher. |
+| `pyproject.toml`, [`camouwolf/`](camouwolf/), [`camouwolf_pin/`](camouwolf_pin/) | The `camouwolf` PyPI package: a wrapper over camoucore's launcher (`camoucore.camouwolf`), pinned to one camoucore release and one browser release. |
+| [`npm/`](npm/README.md) | The `camouwolf` npm package, the same wrapper over `camoucore/camouwolf`. |
 | [`tests/`](tests/README.md) | Suites that need a built browser. |
 | [`ci/`](ci/README.md) | The test pipeline, the same locally and in GitHub Actions. |
 
@@ -131,10 +143,9 @@ cap CPU, disk and download rate. Changing a patch is described in
 ## Testing
 
 ```bash
-pip install -r ci/requirements.txt ./python
+pip install -r ci/requirements.txt
+python3 -m ci.driver --venv .venv                      # the launcher (camoucore), then: . .venv/bin/activate
 python3 -m ci.run_patch_guards                         # the series against the pinned tag
-python3 -m ci.run_pythonlib
-python3 -m ci.run_typescript                           # Node 22.15 or newer
 python3 -m ci.run_build_tester --binary <camouwolf>    # what a page reads vs what was claimed
 python3 -m ci.run_playwright --binary <camouwolf>      # the upstream Playwright suite
 ```
