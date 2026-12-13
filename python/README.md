@@ -125,9 +125,9 @@ place and languages.
 
 ### Defaults file
 
-Every option that is not passed to the launch call takes its value from
-[`camouwolf.defaults.json`](../camouwolf.defaults.json), which also says what
-each option does. To change a default for yourself, run `camouwolf defaults`:
+An option listed in [`camouwolf.defaults.json`](../camouwolf.defaults.json)
+and not passed to the launch call takes its value from that file, which also
+says what each option does. To change a default for yourself, run `camouwolf defaults`:
 it copies that file to your user config directory, prints the path, and your
 copy's `"default"` values then win over the packaged ones. It may also be just
 `{"telemetry": false}`. `CAMOUWOLF_DEFAULTS=<path>` reads it from elsewhere.
