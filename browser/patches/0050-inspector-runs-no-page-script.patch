@@ -1,0 +1,55 @@
+diff --git a/v8/src/execution/messages.cc b/v8/src/execution/messages.cc
+--- a/v8/src/execution/messages.cc
++++ b/v8/src/execution/messages.cc
+@@ -301,7 +301,10 @@
+   const bool in_recursion = isolate->formatting_stack_trace();
+   const bool has_overflowed = i::StackLimitCheck{isolate}.HasOverflowed();
+   DirectHandle<NativeContext> error_context;
+-  if (!in_recursion && !has_overflowed &&
++  // CAMOUWOLF: where script may not run, as while the inspector describes an
++  // error, the hook is neither looked up nor called.
++  if (ThrowOnJavascriptExecution::IsAllowed(isolate) && !in_recursion &&
++      !has_overflowed &&
+       error->GetCreationContext(isolate).ToHandle(&error_context)) {
+     if (isolate->HasPrepareStackTraceCallback()) {
+       PrepareStackTraceScope scope(isolate);
+@@ -1132,7 +1135,11 @@
+     ASSIGN_RETURN_ON_EXCEPTION(
+         isolate, formatted_stack,
+         FormatStackTrace(isolate, error_object, expanded));
+-    error_stack_data->set_formatted_stack(Cast<JSAny>(*formatted_stack));
++    // CAMOUWOLF: a stack formatted without the page's hook is not kept, or the
++    // page's own first read would not call the hook.
++    if (ThrowOnJavascriptExecution::IsAllowed(isolate)) {
++      error_stack_data->set_formatted_stack(Cast<JSAny>(*formatted_stack));
++    }
+     return formatted_stack;
+   }
+ 
+@@ -1145,6 +1152,8 @@
+     ASSIGN_RETURN_ON_EXCEPTION(
+         isolate, formatted_stack,
+         FormatStackTrace(isolate, error_object, expanded));
++    // CAMOUWOLF: not kept here either.
++    if (!ThrowOnJavascriptExecution::IsAllowed(isolate)) return formatted_stack;
+     RETURN_ON_EXCEPTION(
+         isolate, Object::SetProperty(isolate, error_object,
+                                      isolate->factory()->error_stack_symbol(),
+diff --git a/v8/src/inspector/v8-console-message.cc b/v8/src/inspector/v8-console-message.cc
+--- a/v8/src/inspector/v8-console-message.cc
++++ b/v8/src/inspector/v8-console-message.cc
+@@ -342,6 +342,14 @@
+   if (!storage) return;
+   uint64_t storageId = storage->id();
+ 
++  // CAMOUWOLF: describing the arguments reads `stack`, `name` and `message`,
++  // which runs the page's Error.prepareStackTrace, getters and proxy traps, so
++  // a page sees that a client enabled Runtime. Here they throw instead, and
++  // the description falls back to what can be read without them.
++  v8::Isolate::DisallowJavascriptExecutionScope no_page_script(
++      inspector->isolate(),
++      v8::Isolate::DisallowJavascriptExecutionScope::THROW_ON_FAILURE);
++
+   if (m_origin == V8MessageOrigin::kException) {
+     v8::HandleScope scope(inspector->isolate());
+     auto maybeScriptOrigin =

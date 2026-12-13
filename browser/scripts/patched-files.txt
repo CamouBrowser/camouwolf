@@ -221,3 +221,6 @@ third_party/skia/src/opts/SkBlitMask_opts.h
 third_party/skia/src/opts/SkBlitRow_opts.h
 third_party/skia/src/opts/SkRasterPipeline_opts.h
 third_party/skia/src/opts/SkSwizzler_opts.inc
+# --- Inspector: V8 ------------------------------------------------------------
+v8/src/execution/messages.cc
+v8/src/inspector/v8-console-message.cc
