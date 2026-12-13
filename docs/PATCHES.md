@@ -117,8 +117,8 @@ brand is part of Camouwolf Pro.
 ### 0004 — screen
 
 `screen.cc`, `media_values.cc`. Width, height, avail rect, colour depth, pixel
-depth, `isExtended`, and the `device-width` / `device-height` media features,
-which a `matchMedia` probe would otherwise answer from the host's screen.
+depth, `isExtended`, and the `device-width` / `device-height` / `color` media
+features, which a `matchMedia` probe would otherwise answer from the host's screen.
 
 `screen.pixelDepth` falls back to `screen.colorDepth` when absent, which is
 Chrome's own invariant; the key exists because Camoufox fingerprints carry both.

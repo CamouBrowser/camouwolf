@@ -64,6 +64,18 @@ def test_instant_animations_finish_a_minute_long_animation_at_once(binary: Path,
     assert with_page(binary, lambda page: page.evaluate(ANIMATE), instant_animations=instant) == state
 
 
+# ---- 0004: the color media feature follows the claimed depth ----------------
+
+# About half of Macs report 30, a few Linux and Windows machines too. The runner's own
+# display answers 8 bits a channel, so 24 alone cannot show a missing hook.
+@pytest.mark.parametrize("depth, bits", [(24, 8), (30, 10)])
+def test_the_color_media_query_agrees_with_the_claimed_depth(binary: Path, depth: int, bits: int) -> None:
+    got = with_page(binary, lambda page: page.evaluate(
+        "[screen.colorDepth, ...[8, 10].filter((n) => matchMedia(`(color: ${n})`).matches)]"),
+        config={"screen.colorDepth": depth, "screen.pixelDepth": depth})
+    assert got == [depth, bits]
+
+
 # ---- 0015: a configured connection goes through Chrome's rounding ----------
 
 def test_a_configured_connection_is_rounded_as_a_measured_one(binary: Path) -> None:

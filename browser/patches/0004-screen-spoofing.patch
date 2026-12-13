@@ -152,3 +152,15 @@ diff --git a/third_party/blink/renderer/core/css/media_values.cc b/third_party/b
    DCHECK(frame && frame->View() && frame->GetSettings() && frame->GetPage());
    const display::ScreenInfo& screen_info =
        frame->GetPage()->GetChromeClient().GetScreenInfo(*frame);
+@@ -206,6 +217,11 @@
+ }
+ 
+ int MediaValues::CalculateColorBitsPerComponent(LocalFrame* frame) {
++  // CAMOUWOLF: `color` is the bits per channel of the screen.colorDepth the page
++  // reads, or a matchMedia probe finds the host's 8 behind a claimed 30.
++  if (const auto v = base::CamouwolfConfig::Get().GetInt("screen.colorDepth")) {
++    return *v / 3;
++  }
+   DCHECK(frame);
+   DCHECK(frame->GetPage());
+   const display::ScreenInfo& screen_info =
