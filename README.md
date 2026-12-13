@@ -47,8 +47,11 @@ each does, are in [`camouwolf.defaults.json`](camouwolf.defaults.json);
 
 **Telemetry is on by default, and it is used ONLY to judge proxy providers'
 failure rates.** Camouwolf sends anonymous counts of anti-bot outcomes (success,
-challenge, block) per proxy provider. It never sends URLs, sites, page content,
-IP addresses or proxy credentials, and the reports are put to no other use. You
+challenge, block) per proxy provider, with the launcher and browser versions and
+whether the launch is Pro, cross-OS or passthrough. It never sends URLs, sites,
+page content, IP addresses or proxy credentials, and the reports are put to no
+other use. The server uses the address a report comes from only as an in-memory
+rate-limit key, never stored or logged. You
 are free to audit that this is enforced: the code is open, and you can send the
 reports to your own server to read each one
 ([`python/README.md`](python/README.md#telemetry)). Turn it off with
