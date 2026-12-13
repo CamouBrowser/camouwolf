@@ -48,5 +48,5 @@ release still needs that step added.
 ## Deliberately absent
 
 `product_logo_name_22.png` and `product_logo_name_22_white.png` — the horizontal
-"Chromium" *wordmark*, not the mark. A portrait silhouette scaled into a 22px
+"Chromium" *wordmark*, not the mark. The round mark scaled into a 22px
 name plate is unreadable, and on Linux nothing references them.

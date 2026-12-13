@@ -3,7 +3,7 @@
 
 Single source of truth:
 
-    browser/assets/CamouwolfLogo.svg     (traced from the chosen artwork; cropped to it)
+    browser/assets/CamouwolfLogo.svg     (the wolf in its ring; the viewBox ends at the ring)
 
 Two destinations, both committed:
 
@@ -36,8 +36,8 @@ verified against the pinned tag's theme_resources.grd, chrome_unscaled_resources
     non-linux paths are kept in sync anyway so a future macOS/Windows target
     does not ship a half-rebranded tree.
   * product_logo_name_22*.png are deliberately NOT generated: they are the
-    horizontal "Chromium" wordmark, not the mark, and squeezing a portrait
-    silhouette into a 22px-tall name plate produces mush. See the README note.
+    horizontal "Chromium" wordmark, not the mark, and squeezing the round
+    mark into a 22px-tall name plate produces mush. See the README note.
 
 Usage:
     python3 browser/scripts/generate-branding.py           # write everything
@@ -62,8 +62,8 @@ SOURCE_SVG = BROWSER_DIR / "assets" / "CamouwolfLogo.svg"
 BRANDING_DIR = BROWSER_DIR / "branding"
 DESKTOP_ICON_DIR = BROWSER_DIR / "settings" / "linux-desktop" / "icons"
 
-# Fraction of each edge left empty. None: the mark's viewBox is cropped to the
-# art, and every pixel of an icon is better spent on the wolf than on padding.
+# Fraction of each edge left empty. None: the mark's viewBox ends just outside
+# its ring, and every pixel of an icon is better spent on the wolf than on padding.
 MARGIN = 0.0
 
 # Hicolor sizes install-desktop.sh installs. Keep in sync with ICON_SIZES there.
@@ -81,8 +81,9 @@ XPM_SYMBOL = "linux_icon_chromium_32_xpm"
 # recoloured logo cannot leave them behind.
 FLAT_FILL = "#8E9EEC"
 
-# IDR_STATUS_TRAY_ICON (macOS only), rendered as the silhouette in FLAT_FILL:
-# the camo's dark patches would turn a 22px tray icon into noise.
+# IDR_STATUS_TRAY_ICON (macOS only), rendered as the ring and the wolf's
+# silhouette in FLAT_FILL: the camo's dark patches would turn a 22px tray icon
+# into noise.
 MONO_PNG = ("chromium/product_logo_22_mono.png", 22)
 
 # Every PNG in the branding tree, as {path relative to chrome/app/theme/: size}.
