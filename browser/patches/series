@@ -199,3 +199,8 @@
 # showcursor: DevTools' click visualization on every automation session, for
 # watching or recording a run. Opt-in.
 0046-show-cursor.patch
+
+# --- Inspector ----------------------------------------------------------------
+# Reporting a console message to a client runs none of the page's script, so a
+# page cannot tell that Playwright enabled the Runtime domain.
+0050-inspector-runs-no-page-script.patch
