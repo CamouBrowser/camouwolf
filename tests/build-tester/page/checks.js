@@ -170,11 +170,12 @@ const buildTester = (() => {
     // 151 no longer does under Playwright; this stays as the regression check
     // for a driver or build that brings the read back.
     automation.runtimeEnableNotObservable = attempt(() => {
-      let read = 0;
-      const error = new Error("probe");
-      Object.defineProperty(error, "stack", { configurable: true, get() { read += 1; return ""; } });
-      console.debug(error);
-      return ok(read === 0, `console.debug read Error.stack ${read} time(s)`);
+      // V8 reads no own `stack` getter here, but it formats the stack through this hook.
+      let called = 0;
+      const hook = Error.prepareStackTrace;
+      Error.prepareStackTrace = () => { called += 1; return ""; };
+      try { console.debug(new Error("probe")); } finally { Error.prepareStackTrace = hook; }
+      return ok(called === 0, `console.debug called Error.prepareStackTrace ${called} time(s)`);
     });
     automation.noHeadlessInUserAgent = attempt(() => ok(!/headless/i.test(navigator.userAgent + navigator.appVersion), navigator.userAgent));
     automation.noHeadlessBrand = attempt(() => {

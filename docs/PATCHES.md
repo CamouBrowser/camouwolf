@@ -117,8 +117,8 @@ brand is part of Camouwolf Pro.
 ### 0004 — screen
 
 `screen.cc`, `media_values.cc`. Width, height, avail rect, colour depth, pixel
-depth, `isExtended`, and the `device-width` / `device-height` media features,
-which a `matchMedia` probe would otherwise answer from the host's screen.
+depth, `isExtended`, and the `device-width` / `device-height` / `color` media
+features, which a `matchMedia` probe would otherwise answer from the host's screen.
 
 `screen.pixelDepth` falls back to `screen.colorDepth` when absent, which is
 Chrome's own invariant; the key exists because Camoufox fingerprints carry both.
@@ -349,9 +349,9 @@ script at all.
 Belt and braces — 0002 already hard-codes `webdriver` to false — against a
 future upstream consumer of the flag landing unnoticed.
 
-**This only covers layer C.** The CDP-side tells (`Runtime.enable`'s
-`executionContextCreated` leak, init-script residue, the isolated-world seam)
-are the driver's responsibility, handled in `camoucore.camouwolf.switches` (camoucore) and verified by
+**This only covers layer C.** What a page sees of `Runtime.enable` is 0050's.
+The other CDP-side tells (init-script residue, the isolated-world seam) are the
+driver's responsibility, handled in `camoucore.camouwolf.switches` (camoucore) and verified by
 the build-tester (`ci/run_build_tester.py`). No browser patch can fix a driver that announces
 itself.
 
@@ -1052,3 +1052,26 @@ byte for byte.
 `python3 tests/cpu-estimates/check.py` checks the tables: both vendors' hashes
 over all 2^32 inputs against the recorded CPUs, and the host's own vendor bit
 for bit against its native instructions.
+
+### 0050 — the inspector runs no page script
+
+`v8/src/inspector/v8-console-message.cc`, `v8/src/inspector/value-mirror.cc`,
+`v8/src/execution/messages.cc`. Playwright enables the Runtime domain, so the
+inspector describes every value a page logs. For an error it read `stack`,
+`name` and `message`, which ran the page's `Error.prepareStackTrace`, getters
+and proxy traps, and left the stack formatted, so a hook set later was not
+called. A message is now reported in a scope where script throws, and a stack
+formatted there skips the hook and is not kept.
+
+The inspector keeps the property names it has listed in a V8 `Set`, whose
+methods V8 counts as script, so `value-mirror.cc` allows script around those
+calls alone. Without that every logged object reaches the client empty.
+
+What a client loses, in a reported message only: an error whose `name` or
+`message` is a getter comes under its constructor's name, a preview leaves out
+what a built-in getter answers (a Map's `size`, a typed array's `length`), and
+DevTools' custom formatters, off unless a client enables them, do not run.
+
+`tests/native/test_inspector_invisible.py` compares what a page and a worker
+see with the same browser started with no client, and checks that Playwright
+still reads logged errors and objects.
