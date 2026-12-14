@@ -53,3 +53,56 @@ diff --git a/v8/src/inspector/v8-console-message.cc b/v8/src/inspector/v8-consol
    if (m_origin == V8MessageOrigin::kException) {
      v8::HandleScope scope(inspector->isolate());
      auto maybeScriptOrigin =
+diff --git a/v8/src/inspector/value-mirror.cc b/v8/src/inspector/value-mirror.cc
+--- a/v8/src/inspector/value-mirror.cc
++++ b/v8/src/inspector/value-mirror.cc
+@@ -1658,6 +1658,22 @@
+   return tryCatch.HasTerminated();
+ }
+ 
++// CAMOUWOLF: V8 counts its own Set's methods as script, which may not run while
++// a console message is reported (v8-console-message.cc). Names in a Set run no
++// page code.
++v8::Maybe<bool> hasName(v8::Local<v8::Context> context, v8::Local<v8::Set> set,
++                        v8::Local<v8::Name> name) {
++  v8::Isolate::AllowJavascriptExecutionScope allow(v8::Isolate::GetCurrent());
++  return set->Has(context, name);
++}
++
++v8::MaybeLocal<v8::Set> addName(v8::Local<v8::Context> context,
++                                v8::Local<v8::Set> set,
++                                v8::Local<v8::Name> name) {
++  v8::Isolate::AllowJavascriptExecutionScope allow(v8::Isolate::GetCurrent());
++  return set->Add(context, name);
++}
++
+ }  // anonymous namespace
+ 
+ ValueMirror::~ValueMirror() = default;
+@@ -1690,7 +1706,7 @@
+   }
+   if (internalType == V8InternalValueType::kScopeList ||
+       internalType == V8InternalValueType::kPrivateMethodList) {
+-    if (!set->Add(context, toV8String(isolate, "length")).ToLocal(&set)) {
++    if (!addName(context, set, toV8String(isolate, "length")).ToLocal(&set)) {
+       return false;
+     }
+   }
+@@ -1705,7 +1721,7 @@
+     bool isOwn = iterator->is_own();
+     if (!isOwn && ownProperties) break;
+     v8::Local<v8::Name> v8Name = iterator->name();
+-    v8::Maybe<bool> result = set->Has(context, v8Name);
++    v8::Maybe<bool> result = hasName(context, set, v8Name);
+     if (result.IsNothing()) return false;
+     if (result.FromJust()) {
+       if (!iterator->Advance().FromMaybe(false)) {
+@@ -1714,7 +1730,7 @@
+       }
+       continue;
+     }
+-    if (!set->Add(context, v8Name).ToLocal(&set)) return false;
++    if (!addName(context, set, v8Name).ToLocal(&set)) return false;
+ 
+     String16 name;
+     std::unique_ptr<ValueMirror> symbolMirror;

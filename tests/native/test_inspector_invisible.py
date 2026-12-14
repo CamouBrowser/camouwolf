@@ -128,3 +128,21 @@ def test_playwright_still_reads_a_logged_error(binary: Path) -> None:
             assert (error.value.name, error.value.message) == ("RangeError", "late")
         finally:
             browser.close()
+
+
+@pytest.mark.parametrize("logged, text", [
+    ("{foo: 'bar', [Symbol('s')]: 1}", "{foo: bar, Symbol(s): 1}"),
+    ("[1, 'a', {x: 1}, [2]]", "[1, a, Object, Array(1)]"),
+    ("{get a() { return 1; }, b: 2}", "{a: undefined, b: 2}"),
+    ("document.querySelectorAll('*')", "[html, head, body]"),
+])
+def test_playwright_still_reads_what_a_logged_object_holds(binary: Path, logged: str, text: str) -> None:
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(**options(binary))
+        try:
+            page = browser.new_page()
+            with page.expect_console_message() as message:
+                page.evaluate("() => console.log(%s)" % logged)
+            assert message.value.text == text
+        finally:
+            browser.close()

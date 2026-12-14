@@ -1055,14 +1055,23 @@ for bit against its native instructions.
 
 ### 0050 — the inspector runs no page script
 
-`v8/src/inspector/v8-console-message.cc`, `v8/src/execution/messages.cc`.
-Playwright enables the Runtime domain, so the inspector describes every value a
-page logs. For an error it read `stack`, `name` and `message`, which ran the
-page's `Error.prepareStackTrace`, getters and proxy traps, and left the stack
-formatted, so a hook set later was not called. A message is now reported in a
-scope where script throws, and a stack formatted there skips the hook and is
-not kept. An error whose `name` or `message` is a getter reaches the client
-under its constructor's name.
+`v8/src/inspector/v8-console-message.cc`, `v8/src/inspector/value-mirror.cc`,
+`v8/src/execution/messages.cc`. Playwright enables the Runtime domain, so the
+inspector describes every value a page logs. For an error it read `stack`,
+`name` and `message`, which ran the page's `Error.prepareStackTrace`, getters
+and proxy traps, and left the stack formatted, so a hook set later was not
+called. A message is now reported in a scope where script throws, and a stack
+formatted there skips the hook and is not kept.
+
+The inspector keeps the property names it has listed in a V8 `Set`, whose
+methods V8 counts as script, so `value-mirror.cc` allows script around those
+calls alone. Without that every logged object reaches the client empty.
+
+What a client loses, in a reported message only: an error whose `name` or
+`message` is a getter comes under its constructor's name, a preview leaves out
+what a built-in getter answers (a Map's `size`, a typed array's `length`), and
+DevTools' custom formatters, off unless a client enables them, do not run.
 
 `tests/native/test_inspector_invisible.py` compares what a page and a worker
-see with the same browser started with no client.
+see with the same browser started with no client, and checks that Playwright
+still reads logged errors and objects.
