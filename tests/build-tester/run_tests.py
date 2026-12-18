@@ -139,6 +139,16 @@ def check(passed: bool, detail: Any = "") -> Check:
     return {"passed": bool(passed), "detail": "" if passed and not detail else str(detail)[:600]}
 
 
+def js_equal(a, b):
+    """Equal as a page sees them: JavaScript has one number type, so 9.223372034707292e+18 (a float
+    in the claim) and 9223372034707292000 (the page's integer) are the same double."""
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)) and not isinstance(a, bool) and not isinstance(b, bool):
+        return float(a) == float(b)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(js_equal(x, y) for x, y in zip(a, b))
+    return a == b
+
+
 def same(claimed: Dict[str, Any], key: str, actual: Any) -> Check:
     """`actual` equals the claimed value of `key`. An unclaimed key is not a pass."""
     if key not in claimed:
@@ -354,7 +364,7 @@ def compare(claimed: Dict[str, Any], served: Optional[List[str]], os_name: str, 
     for kind, key, probed in (("webgl", "webGl:parameters", "webglParameters"), ("webgl2", "webGl2:parameters", "webgl2Parameters")):
         wanted = claimed.get(key) or (claimed.get("webGl:parameters") if kind == "webgl2" else None) or {}
         bad = [f"{p}: claimed {v}, saw {probe[probed].get(str(p))}" for p, v in wanted.items()
-               if probe[probed].get(str(p)) != v and not (kind == "webgl2" and key not in claimed and probe[probed].get(str(p)) is None)]
+               if not js_equal(probe[probed].get(str(p)), v) and not (kind == "webgl2" and key not in claimed and probe[probed].get(str(p)) is None)]
         c[f"{kind}Parameters"] = check(not bad, "; ".join(bad)) if wanted else check(False, f"the launcher claimed no {key}")
     for kind in ("webgl", "webgl2"):
         bad = probe["shaderConstants"].get(kind)
@@ -416,8 +426,10 @@ def compare(claimed: Dict[str, Any], served: Optional[List[str]], os_name: str, 
     if not families:
         c["claimedFontsResolve"] = check(False, "the launcher claimed no fonts")
     else:
+        fallbacks = FALLBACK_FAMILIES.get(os_name, set())
         missing = [name for name, family in families.items()
-                   if not probe["fonts"].get(name) and not probe["fonts"].get(family)]
+                   if not probe["fonts"].get(name) and not probe["fonts"].get(family)
+                   and _squashed(family) not in fallbacks]
         c["claimedFontsResolve"] = check(not missing, f"{len(missing)} of {len(families)} claimed fonts do not resolve: {', '.join(missing[:12])}")
     leaked = [f for f in FOREIGN_FONTS[os_name] if probe["fonts"].get(f)]
     c["noForeignOsFonts"] = check(not leaked, f"a {os_name} identity resolves: {', '.join(leaked)}")
@@ -519,6 +531,29 @@ def compare_codecs(claimed: Dict[str, Any], got: Dict[str, Any], c: Dict[str, Ch
                  and (entry.startswith("H265|") or "profile-level-id=64" in entry)]
         c[name] = check(isinstance(rtc.get(side), list) and not missing and not extra,
                         f"missing {missing}, unclaimed {extra}")
+
+
+# The families a build loads for every identity of an OS as a script's last resort (the bundle's
+# z__ files, read by that OS's groups). A claimed one renders the same named or not: a page cannot
+# tell it from its own fallback, as on a real machine whose fontconfig falls back to it.
+FALLBACK_FAMILIES: Dict[str, set] = {}
+
+
+def _squashed(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
+def load_fallback_families(binary: Path) -> None:
+    fonts = binary.resolve().parent / "fonts"
+    try:
+        read_by = json.loads((fonts / "groups.json").read_text(encoding="utf-8"))["readBy"]
+    except (OSError, ValueError, KeyError):
+        return  # another layout (a macOS app): no exemption
+    for os_name, key in (("linux", "lin"), ("windows", "win"), ("macos", "mac")):
+        FALLBACK_FAMILIES[os_name] = {
+            _squashed(re.split(r"[-\[.]", path.name[len("z__"):], maxsplit=1)[0])
+            for group in read_by.get(key, []) for path in (fonts / group).glob("z__*")
+        }
 
 
 def font_families(claimed: Dict[str, Any]) -> Dict[str, str]:
@@ -772,6 +807,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     require_private_display()
+    load_fallback_families(args.binary)
     from playwright.sync_api import sync_playwright  # noqa: PLC0415
 
     def log(message: str) -> None:
