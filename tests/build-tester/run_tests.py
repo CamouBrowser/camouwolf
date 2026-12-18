@@ -743,7 +743,7 @@ def run_profile(playwright: Any, binary: Path, server: Server, os_name: str, ind
             profile["results"].setdefault(category, {}).update({f"context:{n}": c for n, c in checks.items()})
         # The context's identity is its own draw (the context:* checks hold its
         # page to it). Two draws need not differ: pinned to one screen, core
-        # count and unfarbled GPU, fpgen may have one machine to draw.
+        # count and unfarbled GPU, BrowserForge may have one machine to draw.
         profile["results"]["Launch"]["contextIsAnotherMachine"] = check(
             identity.get("navigator.deviceMemory") == memory,
             f"context drew deviceMemory {memory}, its identity has {identity.get('navigator.deviceMemory')}, "
