@@ -102,7 +102,7 @@ BROWSER = configure(Browser(
         # test, and a stock Chromium on the runner is one more browser a broken
         # redirect could silently test instead. ffmpeg alone, for the video tests.
         playwright_install=("ffmpeg",),
-        required_modules=("yaml", "psutil", "dbus_fast", "orjson", "fpgen", "camouwolf"),
+        required_modules=("yaml", "psutil", "dbus_fast", "browserforge", "camouwolf"),
         venv_hook=_install_driver,
     ),
     sundial_session=_sundial_session,
