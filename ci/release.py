@@ -36,16 +36,20 @@ Commands (each prints `key=value` lines and writes them to $GITHUB_OUTPUT):
     python3 -m ci.release browser-plan
     python3 -m ci.release lib-plan --channel prerelease [--browser-tag TAG] [--browser-built]
     python3 -m ci.release stamp --py-version 0.1.0.dev1 --npm-version 0.1.0-dev.1 [--browser-tag TAG]
+    python3 -m ci.release pe-extract --zip Z --dir D  # a Windows package's .exe/.dll files, to sign
+    python3 -m ci.release pe-replace --zip Z --dir D  # put the signed files back in the package
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import sys
 import tomllib
 import urllib.error
+import zipfile
 from pathlib import Path
 from typing import Dict, Iterable, List, NamedTuple, Optional, Sequence, Tuple
 
@@ -340,6 +344,44 @@ def cmd_stamp(args: argparse.Namespace) -> int:
     return 0
 
 
+def pe_entries(z: zipfile.ZipFile) -> List[zipfile.ZipInfo]:
+    """The executables and libraries in a Windows package: what Authenticode signs."""
+    return [i for i in z.infolist() if not i.is_dir() and i.filename.lower().endswith((".exe", ".dll"))]
+
+
+def cmd_pe_extract(args: argparse.Namespace) -> int:
+    with zipfile.ZipFile(args.zip) as z:
+        entries = pe_entries(z)
+        if not entries:
+            raise SystemExit(f"{args.zip} holds no .exe or .dll: not a Windows package")
+        for info in entries:
+            z.extract(info, args.dir)
+    print(f"extracted {len(entries)} files to sign from {args.zip}")
+    return 0
+
+
+def cmd_pe_replace(args: argparse.Namespace) -> int:
+    """Rewrite the package with the signed files, every entry under its original ZipInfo.
+
+    The ZipInfo carries each entry's Unix mode, name, timestamp and
+    compression, so only the signed bytes change. The .sha256 beside the
+    package is rewritten to match.
+    """
+    src = Path(args.zip)
+    tmp = src.with_name(src.name + ".signing")
+    with zipfile.ZipFile(src) as zin, zipfile.ZipFile(tmp, "w") as zout:
+        signed = {i.filename for i in pe_entries(zin)}
+        for info in zin.infolist():
+            data = (Path(args.dir) / info.filename).read_bytes() if info.filename in signed else zin.read(info)
+            zout.writestr(info, data)
+    tmp.replace(src)
+    with src.open("rb") as f:
+        digest = hashlib.file_digest(f, "sha256").hexdigest()
+    src.with_name(src.name + ".sha256").write_bytes(f"{digest}  {src.name}\n".encode())
+    print(f"replaced {len(signed)} signed files in {src}")
+    return 0
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -355,6 +397,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     stamp_parser.add_argument("--npm-version", required=True)
     stamp_parser.add_argument("--browser-tag", help="the browser release to pin (default: upstream.sh's)")
     stamp_parser.set_defaults(fn=cmd_stamp)
+    for name, fn in (("pe-extract", cmd_pe_extract), ("pe-replace", cmd_pe_replace)):
+        pe = sub.add_parser(name)
+        pe.add_argument("--zip", required=True)
+        pe.add_argument("--dir", required=True)
+        pe.set_defaults(fn=fn)
     args = parser.parse_args(argv)
     return args.fn(args)
 
