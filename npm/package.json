@@ -3,6 +3,7 @@
   "version": "0.2.0",
   "description": "Camouwolf: the anti-detect Chromium build and its Playwright launcher. The camoucore/camouwolf launcher under its own name.",
   "//": "A release wrapper, not the launcher: everything comes from camoucore/camouwolf in the one camoucore package (https://github.com/CamouBrowser/camoucore), pinned to one exact version (keep it equal to the root pyproject.toml's; ci/release.py checks), laid out as camoucore's RELEASING.md, 'The wrapper packages', says. This adds camouwolf_pin/browser-pin.json, stamped by .github/workflows/release.yml with the browser release built from the same sources (a copy of the root camouwolf_pin/browser-pin.json), read as camouwolf/camouwolf_pin/browser-pin.json. Packed from this directory, so the tarball carries this directory's MIT LICENSE, not the repository's.",
+  "mcpName": "com.camoubrowser/camouwolf",
   "type": "module",
   "main": "index.js",
   "types": "index.d.ts",
