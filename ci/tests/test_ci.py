@@ -731,3 +731,11 @@ def test_the_checked_in_tree_holds_no_driver_code():
     tracked = subprocess.run(["git", "ls-files"], cwd=REPO_ROOT, check=True,
                              capture_output=True, text=True).stdout.splitlines()
     assert violations(tracked) == []
+
+
+def test_a_package_with_a_path_outside_it_is_refused(tmp_path: Path) -> None:
+    package = tmp_path / "win.zip"
+    with zipfile.ZipFile(package, "w") as z:
+        z.writestr("../outside.exe", b"pe")
+    with pytest.raises(SystemExit):
+        release.main(["pe-extract", "--zip", str(package), "--dir", str(tmp_path / "pe")])

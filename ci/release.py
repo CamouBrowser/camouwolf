@@ -45,6 +45,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import sys
 import tomllib
@@ -355,7 +356,9 @@ def cmd_pe_extract(args: argparse.Namespace) -> int:
         if not entries:
             raise SystemExit(f"{args.zip} holds no .exe or .dll: not a Windows package")
         for info in entries:
-            z.extract(info, args.dir)
+            # extract() rewrites an unsafe name, and pe-replace reads by the original one.
+            if z.extract(info, args.dir) != os.path.normpath(os.path.join(args.dir, info.filename)):
+                raise SystemExit(f"{args.zip} holds an unsafe path: {info.filename}")
     print(f"extracted {len(entries)} files to sign from {args.zip}")
     return 0
 
