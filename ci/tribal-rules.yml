@@ -218,7 +218,7 @@ rules:
       unfarbled canvas is the host's hash under another machine's name, which
       is worse; Camoufox farbles exactly then, and Brave's per-site, per-launch
       farbling is what a real browser ships, stable within a page. On the
-      host's OS with a GPU fpgen never recorded (a server, a software
+      host's OS with a GPU BrowserForge never recorded (a server, a software
       renderer) farbling was tried and measured: public client-side detectors
       flag a farbled canvas in dozens of independent checks with no database,
       while a hash that belongs to another GPU on the same OS needs a

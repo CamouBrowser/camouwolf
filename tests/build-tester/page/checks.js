@@ -502,11 +502,16 @@ const buildTester = (() => {
     // one text. The second text holds every printable ASCII character: a
     // symbol font such as MS Outlook has none of the first text's characters
     // and a shorter line than the fallback, so only its own glyphs show it.
+    // The rest hold, one script each, characters some fonts carry without any
+    // ASCII (Tangut, SignWriting, Old Hungarian, Noto Sans Symbols2's arrows,
+    // chess and legacy-computing symbols): those fonts change nothing in the
+    // first two. One script per text: in one line, the fallbacks for the other
+    // scripts' characters set its height alike with or without the font.
     const span = document.createElement("span");
     span.style.cssText = "position:absolute;left:-9999px;top:0;font-size:72px;white-space:nowrap;font-variant:normal;font-style:normal;font-weight:400";
     document.body.appendChild(span);
     const ascii = String.fromCharCode(...Array.from({ length: 0x7f - 0x20 }, (_, i) => 0x20 + i));
-    const texts = ["mmmmmmmmmmlli1WQ@#0O", ascii];
+    const texts = ["mmmmmmmmmmlli1WQ@#0O", ascii, "\u{17000}\u{17001}", "\u{1D800}\u{1D801}", "\u{10C80}\u{10C81}", "\u{1F800}\u{1FA00}\u{1FB00}"];
     const size = (family, text) => {
       span.textContent = text;
       span.style.fontFamily = family;
