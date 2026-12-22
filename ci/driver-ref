@@ -1,0 +1,5 @@
+# The camoucore ref CI installs the launcher from, instead of the release
+# pyproject.toml and npm/package.json pin (ci/README.md, "The driver").
+# It carries the font list of bundle v2, which this branch pins. Delete this file
+# once a camoucore release with that list is pinned.
+890414ab4668e7acf012bc23f1b1da2d39334ca3
