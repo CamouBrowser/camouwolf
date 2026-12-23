@@ -157,6 +157,19 @@ rules:
         - .github/actions/*/action.yml
       pattern: 'self-hosted'
 
+  - id: published-builds-are-compiled-by-their-release
+    decision: >-
+      A build release.yml publishes is compiled by that release run, from a
+      cached out/ of main at most; only a build that is tested and not published
+      reuses another run's finished archive.
+    why: >-
+      The release attests where each archive came from. An archive taken from
+      another run, a pull request's for one, would carry the release's
+      attestation without the release having built it.
+    forbidden:
+      paths: [.github/workflows/release.yml]
+      pattern: 'reuse:'
+
   - id: web-bluetooth-has-no-adapter
     decision: >-
       Web Bluetooth answers as a machine without a Bluetooth adapter on every

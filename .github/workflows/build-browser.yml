@@ -12,6 +12,15 @@ name: Build the browser
 # nearly up and hands out/ on (.github/actions/build-stage). Once a job finishes
 # the build, the rest pass straight through, and `package` writes the archive.
 #
+# A build reads only what ci/build_inputs.py lists, and its hash is the build's
+# key. With `reuse`, a run whose key a finished build of this repository already
+# has takes that archive (lookup, reused) and compiles nothing: a change to the
+# tests, the docs or the launcher pin is tested in minutes. A build that will be
+# published never reuses, so the release that attests it is the run that built
+# it. Otherwise the first job starts from the out/ of the last finished build of
+# the same Chromium, from the Actions cache (build-stage), and compiles only what
+# the change reaches; `package` saves each finished out/ for the next.
+#
 # The toolchain a Windows or macOS build needs -- Visual Studio and the Windows
 # SDK, or Xcode's macOS SDK -- is Microsoft's or Apple's licensed software, and
 # may not be redistributed. It is never committed and never published: the
@@ -34,6 +43,11 @@ on:
         description: the commit to build
         required: true
         type: string
+      reuse:
+        description: take a finished build with the same key instead of compiling (never for a build to publish)
+        required: false
+        default: false
+        type: boolean
     secrets:
       toolchain_key:
         description: encrypts the toolchain artifact (windows and macos)
@@ -51,9 +65,71 @@ env:
   CAMOUWOLF_MIN_FREE_GB: "4"
 
 jobs:
+  lookup:
+    name: Find a build with the same key
+    if: inputs.reuse
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read # other runs' artifacts
+    outputs:
+      run: ${{ steps.find.outputs.run }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - id: find
+        # Only a run of this repository's own branches counts: a fork's run
+        # could name any key on an archive it built from anything.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: build-inputs-${{ inputs.target }}-${{ inputs.arch }}
+          REPO_ID: ${{ github.repository_id }}
+        run: |
+          key="$(python3 ci/build_inputs.py key)"
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$NAME-$key&per_page=100" --jq \
+            "[.artifacts[] | select(.expired | not) | select(.workflow_run.head_repository_id == $REPO_ID)] | .[0].workflow_run.id // empty")"
+          if [ -n "$run" ] && ! gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100" --jq \
+              '.artifacts[] | select(.expired | not) | .name' | grep -qx "CamouwolfBuilds-${{ inputs.target }}-${{ inputs.arch }}"; then
+            run=""
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          if [ -n "$run" ]; then
+            echo "Build key $key: reusing the archive of $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Build key $key: no finished build has it; building" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+  reused:
+    name: Package (${{ inputs.target }} ${{ inputs.arch }}, reused)
+    needs: lookup
+    if: needs.lookup.outputs.run != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read # another run's artifact
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: CamouwolfBuilds-${{ inputs.target }}-${{ inputs.arch }}
+          path: dist
+          run-id: ${{ needs.lookup.outputs.run }}
+          github-token: ${{ github.token }}
+      - name: The archive matches its checksum
+        working-directory: dist
+        run: sha256sum -c ./*.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: CamouwolfBuilds-${{ inputs.target }}-${{ inputs.arch }}
+          path: dist/*
+          compression-level: 0 # already a zip
+
   toolchain:
     name: Toolchain (${{ inputs.target }} ${{ inputs.arch }})
-    if: inputs.target != 'linux'
+    needs: lookup
+    if: >-
+      !cancelled() && inputs.target != 'linux'
+      && (needs.lookup.result == 'success' || needs.lookup.result == 'skipped') && needs.lookup.outputs.run == ''
     # The hosted image whose Visual Studio, or whose Xcode, has the SDK the
     # pinned Chromium asks for; the pack scripts check that.
     runs-on: ${{ inputs.target == 'windows' && 'windows-2025-vs2026' || 'macos-26' }}
@@ -89,9 +165,10 @@ jobs:
 
   stage-1:
     name: Stage 1 (${{ inputs.target }} ${{ inputs.arch }})
-    needs: toolchain
+    needs: [lookup, toolchain]
     if: >-
       !cancelled() && (needs.toolchain.result == 'success' || needs.toolchain.result == 'skipped')
+      && (needs.lookup.result == 'success' || needs.lookup.result == 'skipped') && needs.lookup.outputs.run == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     permissions:
@@ -527,6 +604,19 @@ jobs:
         with:
           name: out-${{ inputs.target }}-${{ inputs.arch }}
           path: /mnt/camouwolf/out
+      - name: Name the build
+        id: key
+        run: |
+          version="$(bash -c 'source browser/upstream.sh && echo "$version"')"
+          key="$(python3 ci/build_inputs.py key)"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+          echo "seed=out-${{ inputs.target }}-${{ inputs.arch }}-$version-$key" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/key" && echo "$key" > "$RUNNER_TEMP/key/build-inputs"
+      - name: Keep out/ to seed the next build
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: /mnt/camouwolf/out/out.tar.zst
+          key: ${{ steps.key.outputs.seed }}
       - name: Restore out/
         run: |
           mkdir -p "$CAMOUWOLF_BUILD_DIR/chromium/src/out"
@@ -540,3 +630,9 @@ jobs:
           name: CamouwolfBuilds-${{ inputs.target }}-${{ inputs.arch }}
           path: browser/dist/*
           compression-level: 0 # already a zip
+      - name: Mark the archive with its key
+        # What the lookup job of a later run with the same key finds.
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: build-inputs-${{ inputs.target }}-${{ inputs.arch }}-${{ steps.key.outputs.key }}
+          path: ${{ runner.temp }}/key/build-inputs

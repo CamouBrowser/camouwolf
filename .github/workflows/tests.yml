@@ -10,7 +10,7 @@ name: Tests
 #
 #   0  static      settled decisions, patch guards, pipeline self-tests   seconds
 #   1  unit        the Python launcher, the TypeScript launcher           ~1 min
-#   2  browser     sync + patch, build, package (build-browser.yml)       about a day
+#   2  browser     sync + patch, build, package (build-browser.yml)       minutes to ~9 h
 #   3a smoke       install, skiplist audit, build-tester, leaks/crashes   ~15 min
 #   3b full        the upstream Playwright suite (sharded), stealth       ~15 min
 #   4  gate        the single required status check
@@ -52,6 +52,11 @@ on:
         description: "Commit to test; defaults to the calling workflow's commit"
         required: false
         type: string
+      publish:
+        description: "The build will be published, so it is compiled here, never reused"
+        required: false
+        default: false
+        type: boolean
     secrets:
       SUNDIAL_USERNAME:
         required: false
@@ -216,19 +221,21 @@ jobs:
           git checkout -- pyproject.toml npm/package.json camouwolf_pin npm/camouwolf_pin
 
   # ---------------------------------------------------------------------------
-  # Tier 2. One job on the build machine: the checkout it syncs is persistent
-  # (CAMOUWOLF_BUILD_DIR on the runner), so an unchanged tree is an incremental
-  # no-op build rather than a cold one.
+  # Tier 2. A run whose build inputs a finished build already has takes that
+  # archive; any other starts from the cached out/ of the last build and
+  # compiles what changed (build-browser.yml). A build to publish is compiled.
   build:
     name: Build (linux x86_64)
     needs: [resolve, wrapper]
     permissions:
       contents: read
+      actions: read # the lookup of a finished build with the same inputs
     uses: ./.github/workflows/build-browser.yml
     with:
       target: linux
       arch: x86_64
       ref: ${{ inputs.ref || github.sha }}
+      reuse: ${{ !inputs.publish }}
 
   # ---------------------------------------------------------------------------
   # Tier 3a. Cheap checks of the packaged build; the suite waits on these so a

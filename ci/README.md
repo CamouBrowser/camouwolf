@@ -183,8 +183,20 @@ repository; there is no self-hosted runner (`ci/tribal-rules.yml`:
 `hosted-runners-only`). The browser is built by `build-browser.yml`, the same
 workflow a release uses: a hosted job stops at six hours, so the build is a
 chain of up to 16 jobs that hand the out/ directory on, then a `package` job,
-and a cold build takes about a day. A new push to a pull request cancels the
-run it replaces. The stealth check runs only where its credential is set, so
+and a cold build takes about nine hours. A new push to a pull request cancels
+the run it replaces.
+
+A run compiles only what its change reaches. `python3 ci/build_inputs.py files`
+lists everything the build reads, and their hash is the build's key. A run
+whose key a finished build of this repository's own branches already has takes
+that archive and compiles nothing, so a change to the tests, the docs or
+`ci/driver-ref` is tested in minutes. A run with a new key starts from the out/
+of the last finished build of the same Chromium, from the Actions cache, and
+recompiles what the changed files reach (`ci/build_inputs.py` says how it finds
+them). GitHub scopes that cache: a pull request reads its own and its base
+branch's, a run on `main` only `main`'s. A build that `release.yml` publishes is
+always compiled by the release run, from a seed at most, so the release that
+attests it built it. The stealth check runs only where its credential is set, so
 never for a fork. Branch protection requires one check, **All tests passed**
 (`ci/branch-protection.json`).
 
