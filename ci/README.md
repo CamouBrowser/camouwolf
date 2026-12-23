@@ -228,10 +228,13 @@ are published unsigned; once it is set, a failure to sign stops the release. One
 1. In a pay-as-you-go Azure subscription, create an Artifact Signing account
    and pass its organization identity validation.
 2. Create a **Public Trust** certificate profile on the validated identity.
-3. Register an app in Microsoft Entra ID. Give it a federated credential for
-   GitHub Actions with the subject `repo:CamouBrowser/camouwolf:environment:release-signing`,
-   and the **Artifact Signing Certificate Profile Signer** role on the
-   certificate profile.
+3. Create a user-assigned managed identity (unlike an app registration, it can
+   never hold a password). Give it the **Artifact Signing Certificate Profile
+   Signer** role on the certificate profile, and a federated credential with the
+   issuer `https://token.actions.githubusercontent.com` and the subject
+   `repo:CamouBrowser@321896081/camouwolf@1463336364:environment:release-signing`.
+   GitHub puts the IDs in the subject; `gh api
+   repos/CamouBrowser/camouwolf/actions/oidc/customization/sub` prints the prefix.
 4. In the repository, create the `release-signing` environment and limit its
    deployment branches to `main`. Without that limit, a workflow on any branch
    could sign its own files as the publisher.
@@ -240,7 +243,7 @@ are published unsigned; once it is set, a failure to sign stops the release. One
 
    | Variable | Value |
    |---|---|
-   | `AZURE_CLIENT_ID` | The app registration's application (client) ID |
+   | `AZURE_CLIENT_ID` | The managed identity's client ID |
    | `AZURE_TENANT_ID` | The Entra tenant ID |
    | `AZURE_SUBSCRIPTION_ID` | The subscription holding the signing account |
    | `ARTIFACT_SIGNING_ENDPOINT` | The account's region endpoint, such as `https://eus.codesigning.azure.net/` |
