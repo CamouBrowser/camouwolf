@@ -50,32 +50,14 @@ skip:
 
   # --- the identity is the browser's, not emulated ---------------------------
   #
-  # The user agent is part of the identity the launcher draws and the browser
-  # reads at startup (navigator.userAgent, the User-Agent header and the client
-  # hints all come from that one config). A context-level `user_agent`, or a
-  # device descriptor that carries one, does not override it: a per-context
-  # override is applied by the driver over CDP, which is exactly the seam that
-  # lets a page see a user agent its client hints and workers disagree with.
-  - test: tests/async/test_browsercontext.py::test_user_agent_should_emulate_device_user_agent
-    reason: >-
-      Asks a context for an iPhone user agent; the identity's user agent is
-      fixed for the browser process and a context cannot replace it.
-  - test: tests/async/test_defaultbrowsercontext.py::test_should_support_user_agent_option
-    reason: >-
-      Asks a persistent context for the user agent "foobar"; the identity's
-      user agent is fixed for the browser process.
+  # The screen is part of the identity the launcher draws and the browser reads
+  # at startup. A device descriptor's screen does not override it: emulating one
+  # per context over CDP is the seam that lets a page see a screen its workers
+  # and window bounds disagree with.
   - test: tests/async/test_device_descriptors.py::test_should_work
     reason: >-
-      Applies the Pixel 2 device descriptor and expects its user agent; the
-      identity's user agent is fixed for the browser process.
-  - test: tests/async/test_popup.py::test_link_navigation_inherit_user_agent_from_browser_context
-    reason: >-
-      Sets a context user agent of "hey" and expects a popup to inherit it; the
-      context override is not applied, so there is nothing to inherit.
-  - test: tests/async/test_popup.py::test_window_open_inherit_user_agent_from_browser_context
-    reason: >-
-      Sets a context user agent of "hey" and expects a popup to inherit it; the
-      context override is not applied, so there is nothing to inherit.
+      Applies the Pixel 2 device descriptor and expects its screen's
+      availHeight; the identity's screen is fixed for the browser process.
 
   # --- the popup blocker -------------------------------------------------------
   #

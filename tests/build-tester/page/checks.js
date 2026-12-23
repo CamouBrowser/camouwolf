@@ -490,6 +490,9 @@ const buildTester = (() => {
     for (const [type, key] of [["webgl", "webglParameters"], ["webgl2", "webgl2Parameters"]]) {
       const gl = document.createElement("canvas").getContext(type);
       out.shaderConstants[type] = gl ? shaderConstantMismatches(gl, type === "webgl2") : ["no context"];
+      // An extension's parameter (MAX_TEXTURE_MAX_ANISOTROPY_EXT) answers null
+      // until a page enables it, as in stock, so enable them all as one would.
+      for (const name of (gl && gl.getSupportedExtensions()) || []) gl.getExtension(name);
       for (const pname of request[key] || []) {
         try {
           const value = gl ? gl.getParameter(Number(pname)) : null;

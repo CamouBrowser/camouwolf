@@ -156,8 +156,9 @@ option; the TypeScript launcher takes the same options in camelCase.
   `geoip`.
 - **One identity per context.** `NewContext()` draws a context its own identity
   on the browser's OS, screen, window and core count; a plain `new_context()`
-  keeps the launch's. A context-level user agent or device descriptor does not
-  override either.
+  keeps the launch's. A context-level user agent replaces the page's and the
+  request header's, as in stock Chrome, and nothing else; a device descriptor's
+  screen does not override the identity's.
 - **Use `geoip=True` with a proxy**, or the timezone and locale are the
   identity's and not the exit's.
 - **`os` values are lowercase** `windows`, `macos`, `linux`.
