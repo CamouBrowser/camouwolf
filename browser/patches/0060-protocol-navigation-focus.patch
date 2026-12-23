@@ -1,0 +1,20 @@
+diff --git a/content/browser/devtools/protocol/page_handler.cc b/content/browser/devtools/protocol/page_handler.cc
+--- a/content/browser/devtools/protocol/page_handler.cc
++++ b/content/browser/devtools/protocol/page_handler.cc
+@@ -1117,6 +1117,16 @@
+     callback->sendSuccess(out_frame_id, std::nullopt,
+                           net::ErrorToString(net::ERR_ABORTED), std::nullopt);
+     return;
++  }
++  // CAMOUWOLF: a person's navigation of the visible tab comes from the address
++  // bar, whose Enter hands the focus to the page; left in the bar, the page
++  // could not take pointer lock and none of its frames had focus.
++  if (frame_tree_node->IsOutermostMainFrame()) {
++    WebContentsImpl* web_contents =
++        WebContentsImpl::FromFrameTreeNode(frame_tree_node);
++    if (web_contents->GetVisibility() == Visibility::VISIBLE) {
++      web_contents->Focus();
++    }
+   }
+   auto* navigation_request =
+       static_cast<NavigationRequest*>(navigation_handle.get());

@@ -1,7 +1,15 @@
 diff --git a/third_party/blink/renderer/platform/graphics/mailbox_texture_backing.cc b/third_party/blink/renderer/platform/graphics/mailbox_texture_backing.cc
 --- a/third_party/blink/renderer/platform/graphics/mailbox_texture_backing.cc
 +++ b/third_party/blink/renderer/platform/graphics/mailbox_texture_backing.cc
-@@ -11,6 +11,7 @@
+@@ -4,6 +4,7 @@
+ 
+ #include "third_party/blink/renderer/platform/graphics/mailbox_texture_backing.h"
+ 
++#include "base/camouwolf_config.h"  // CAMOUWOLF
+ #include "cc/paint/texture_backing.h"
+ #include "components/viz/common/gpu/raster_context_provider.h"
+ #include "third_party/blink/renderer/platform/graphics/accelerated_static_bitmap_image.h"
+@@ -11,6 +12,7 @@
  #include "third_party/blink/renderer/platform/graphics/skia/skia_utils.h"
  #include "third_party/blink/renderer/platform/graphics/web_graphics_context_3d_provider_wrapper.h"
  #include "third_party/skia/include/core/SkImage.h"
@@ -9,14 +17,20 @@ diff --git a/third_party/blink/renderer/platform/graphics/mailbox_texture_backin
  #include "ui/gfx/geometry/skia_conversions.h"
  
  namespace blink {
-@@ -91,6 +92,24 @@
+@@ -91,6 +93,30 @@
                                         int src_y) {
    CHECK(thread_checker_.CalledOnValidThread());
    gpu::raster::RasterInterface* ri = context_provider_->RasterInterface();
-+  // CAMOUWOLF: unpremultiply on the CPU. Ganesh would do it in a shader, which
-+  // rounds low-alpha pixels differently from the CPU copy getImageData reads
-+  // from its second call on, so a canvas's first read differed from its rest.
-+  if (dst_info.alphaType() == kUnpremul_SkAlphaType &&
++  // CAMOUWOLF: unpremultiply on the CPU for a non-Linux claim. Ganesh does it
++  // in a shader, which rounds low-alpha pixels differently from the CPU copy
++  // getImageData reads from its second call on. Linux Chrome reads that way;
++  // Windows Chrome never does.
++  static const bool cpu_unpremultiply = [] {
++    const std::optional<std::string> platform =
++        base::CamouwolfConfig::Get().GetString("navigator.platform");
++    return platform && !platform->starts_with("Linux");
++  }();
++  if (cpu_unpremultiply && dst_info.alphaType() == kUnpremul_SkAlphaType &&
 +      sk_image_info_.alphaType() == kPremul_SkAlphaType) {
 +    const SkImageInfo raw_info =
 +        sk_image_info_.makeDimensions(dst_info.dimensions());

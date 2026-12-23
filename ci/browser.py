@@ -151,6 +151,13 @@ def claimed_config(options: Dict[str, Any]) -> Dict[str, Any]:
     return launch_config(options)
 
 
+def binary_product(binary: Path) -> str:
+    """The product a package was built as: "chrome" under Pro's overlay, else "chromium"."""
+    import json  # noqa: PLC0415
+
+    return str(json.loads((binary.parent / "version.json").read_text(encoding="utf-8"))["product"])
+
+
 def binary_version(binary: Path) -> Optional[str]:
     """The Chromium version a build names in the version.json beside it."""
     import json  # noqa: PLC0415

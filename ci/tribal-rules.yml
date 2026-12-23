@@ -230,3 +230,31 @@ rules:
         - browser/settings/properties.json
         - "{launcher}/**/*.py"
       pattern: '(?i)canvas:seed|randomizeReadback|randomizeSamples|quantizeTextMetrics|audio_?noise'
+
+  - id: evaluate-activation-ends-with-it
+    decision: >-
+      A protocol evaluation with userGesture activates the page while it runs,
+      and the main frame's activation is put back when it ends (0053); it is
+      not dropped.
+    why: >-
+      Dropping it hid the activation from page code but blocked what the
+      evaluated script itself opens: 69 of Playwright's own tests failed
+      (window.open and a file input's click() from page.evaluate). Putting the
+      state back keeps that working, and a page's later code still sees no
+      activation and no sticky hasBeenActive.
+    required:
+      paths: [browser/patches/0053-protocol-evaluate-activation.patch]
+      pattern: 'void ThreadDebuggerCommonImpl::endUserGesture\(\)'
+  - id: console-objects-reported-after-script
+    decision: >-
+      A console message that logs an object is reported to a client from a
+      microtask, with every message logged while one waits queued behind it
+      (0050); a message of primitives with none waiting is reported at once.
+    why: >-
+      Building an object's preview inside console.log made it cost 1.7 times a
+      string under Playwright, a loop a page times. Deferring every message
+      delivered Playwright's setContent marker after the new document's load,
+      and setContent timed out.
+    required:
+      paths: [browser/patches/0050-inspector-runs-no-page-script.patch]
+      pattern: 'hasObjectArgument\(\)'

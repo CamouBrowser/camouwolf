@@ -1,0 +1,29 @@
+diff --git a/v8/src/inspector/v8-debugger.cc b/v8/src/inspector/v8-debugger.cc
+--- a/v8/src/inspector/v8-debugger.cc
++++ b/v8/src/inspector/v8-debugger.cc
+@@ -1120,6 +1120,10 @@
+                                    maxAsyncCallStackDepth ? this : nullptr);
+ }
+ 
++namespace {
++constexpr int kPageStackTraceLimit = 10;
++}  // namespace
++
+ void V8Debugger::setMaxCallStackSizeToCapture(V8RuntimeAgentImpl* agent,
+                                               int size) {
+   if (size < 0) {
+@@ -1154,8 +1158,13 @@
+         m_maxCallStackSizeToCapture = pair.second;
+       }
+     }
++    // CAMOUWOLF: the trace taken for an error that may go uncaught is as deep
++    // as the page's own Error.stack (V8's default stackTraceLimit, 10). At the
++    // default 200 frames every throw cost time in proportion to the stack's
++    // depth, which a page times as an attached client.
+     m_isolate->SetCaptureStackTraceForUncaughtExceptions(
+-        m_maxCallStackSizeToCapture > 0, m_maxCallStackSizeToCapture);
++        m_maxCallStackSizeToCapture > 0,
++        std::min(m_maxCallStackSizeToCapture, kPageStackTraceLimit));
+   }
+ }
+ 

@@ -103,6 +103,8 @@ case "$TARGET" in
       [ -e "$OUT/$f" ] && cp -a "$OUT/$f" "$PKG/" || true
     done
     [ -d "$OUT/locales" ] && cp -a "$OUT/locales" "$PKG/"
+    # A build with bundle_widevine_cdm loads the CDM from here, as Linux Chrome does.
+    [ -d "$OUT/WidevineCdm" ] && cp -a "$OUT/WidevineCdm" "$PKG/"
     ;;
   macos)
     # The bundle as built, with its executable renamed in Info.plist too: the

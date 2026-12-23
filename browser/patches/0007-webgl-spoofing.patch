@@ -1,7 +1,7 @@
 diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.h b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.h
 --- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.h
 +++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.h
-@@ -1155,6 +1155,17 @@
+@@ -1155,6 +1155,23 @@
    ScriptValue GetWebGLFloatArrayParameter(ScriptState*, GLenum);
    ScriptValue GetWebGLIntArrayParameter(ScriptState*, GLenum);
  
@@ -12,9 +12,15 @@ diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_ba
 +  std::optional<ScriptValue> CamouwolfParameter(ScriptState*, GLenum pname);
 +  // CAMOUWOLF: the identity's raw value for pname, or null without one.
 +  const base::Value* CamouwolfParameterValue(GLenum pname) const;
++  // CAMOUWOLF: set while getParameter() reads the host's answer for a
++  // configured name, which CamouwolfParameter() then replaces.
++  bool camouwolf_reading_host_ = false;
 +  // CAMOUWOLF: `source` with its built-in limit constants set to the claimed
 +  // limits, which is what the shader compiler is handed.
 +  String CamouwolfShaderSource(const String& source) const;
++  // CAMOUWOLF: the sample counts the claimed GPU offers for a format the host
++  // offers `host` for (getInternalformatParameter's SAMPLES, descending).
++  Vector<GLint> CamouwolfSampleCounts(base::span<const GLint> host);
 +
    // Clear the backbuffer if it was composited since the last operation.
    // clearMask is set to the bitfield of any clear that would happen anyway at
@@ -35,17 +41,18 @@ diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_ba
  #include <utility>
  
  #include "base/bit_cast.h"
-@@ -38,6 +43,9 @@
+@@ -38,6 +43,10 @@
  #include "base/metrics/histogram_functions.h"
  #include "base/metrics/histogram_macros.h"
  #include "base/notimplemented.h"
++#include "base/auto_reset.h"  // CAMOUWOLF
 +#include "base/camouwolf_config.h"   // CAMOUWOLF
 +#include "base/strings/string_number_conversions.h"  // CAMOUWOLF
 +#include "base/values.h"  // CAMOUWOLF
  #include "base/numerics/checked_math.h"
  #include "base/strings/stringprintf.h"
  #include "base/synchronization/lock.h"
-@@ -3933,6 +3941,36 @@
+@@ -3933,6 +3942,36 @@
      return false;
    if (disabled_extensions_.Contains(String(tracker->ExtensionName())))
      return false;
@@ -82,7 +89,7 @@ diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_ba
    return true;
  }
  
-@@ -4082,10 +4120,226 @@
+@@ -4082,10 +4121,272 @@
                              webgl_angle_implementation);
  }
  
@@ -116,9 +123,25 @@ diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_ba
 +std::optional<ScriptValue> WebGLRenderingContextBase::CamouwolfParameter(
 +    ScriptState* script_state,
 +    GLenum pname) {
++  if (camouwolf_reading_host_) {
++    return std::nullopt;
++  }
 +  const base::Value* v = CamouwolfParameterValue(pname);
 +  if (!v) {
 +    return std::nullopt;
++  }
++  // Chrome asks the GPU process for most of these on every call, and a page can
++  // time it: an answer from memory alone is a rewritten value. The host's
++  // answer is read the way upstream reads it, and dropped unless it is null: a
++  // name this context does not take (a WebGL2 limit in WebGL1, an extension's
++  // before it is enabled) answers null with INVALID_ENUM, as upstream does.
++  ScriptValue host;
++  {
++    base::AutoReset<bool> reading_host(&camouwolf_reading_host_, true);
++    host = getParameter(script_state, pname);
++  }
++  if (host.IsNull()) {
++    return host;
 +  }
 +  if (v->is_none()) {
 +    return ScriptValue::CreateNull(script_state->GetIsolate());
@@ -285,6 +308,36 @@ diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_ba
 +  return out.ToString();
 +}
 +
++// A format the host offers at its own MAX_SAMPLES is offered at the claimed
++// GPU's, in halving steps as drivers list them; one the host offers less of
++// keeps its counts, minus any above the claim.
++Vector<GLint> WebGLRenderingContextBase::CamouwolfSampleCounts(
++    base::span<const GLint> host) {
++  Vector<GLint> counts;
++  const base::Value* claimed = CamouwolfParameterValue(GL_MAX_SAMPLES);
++  if (!claimed || !claimed->is_int() || host.empty()) {
++    counts.Append(host.data(), static_cast<wtf_size_t>(host.size()));
++    return counts;
++  }
++  const GLint limit = claimed->GetInt();
++  GLint host_limit = 0;
++  ContextGL()->GetIntegerv(GL_MAX_SAMPLES, &host_limit);
++  if (host[0] >= host_limit) {
++    for (GLint samples = limit; samples > host[0]; samples /= 2) {
++      counts.push_back(samples);
++      if (samples & (samples - 1)) {
++        break;
++      }
++    }
++  }
++  for (GLint samples : host) {
++    if (samples <= limit) {
++      counts.push_back(samples);
++    }
++  }
++  return counts;
++}
++
  ScriptValue WebGLRenderingContextBase::getParameter(ScriptState* script_state,
                                                      GLenum pname) {
    if (isContextLost())
@@ -309,10 +362,12 @@ diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_ba
    const int kIntZero = 0;
    switch (pname) {
      case GL_ACTIVE_TEXTURE:
-@@ -4295,6 +4549,19 @@
+@@ -4295,8 +4596,22 @@
        return ScriptValue::CreateNull(script_state->GetIsolate());
      case WebGLDebugRendererInfo::kUnmaskedRendererWebgl:
        if (ExtensionEnabled(kWebGLDebugRendererInfoName)) {
+-        return WebGLAny(script_state,
+-                        String(ContextGL()->GetString(GL_RENDERER)));
 +        // CAMOUWOLF: the claimed GPU. This string is THE canonical GPU fingerprint —
 +        // it is what every commercial detector reads first, and stock headless
 +        // Chromium answers with "ANGLE (Google, Vulkan 1.3.0 (SwiftShader
@@ -322,25 +377,45 @@ diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_ba
 +        // table of real, contemporaneous adapters, keyed to the persona's OS:
 +        // an "ANGLE (NVIDIA, ... Direct3D11 ...)" renderer on a persona claiming
 +        // macOS is a contradiction, as is a D3D11 renderer with a Linux UA.
++        // The host's string is read either way: the call's cost is Chrome's.
++        const String renderer(ContextGL()->GetString(GL_RENDERER));
 +        if (const auto r =
 +                base::CamouwolfConfig::Get().GetString("webGl:renderer")) {
 +          return WebGLAny(script_state, String::FromUtf8(*r));
 +        }
-         return WebGLAny(script_state,
-                         String(ContextGL()->GetString(GL_RENDERER)));
++        return WebGLAny(script_state, renderer);
        }
-@@ -4304,6 +4571,10 @@
+       SynthesizeGLError(
+           GL_INVALID_ENUM, "getParameter",
+@@ -4304,8 +4619,12 @@
        return ScriptValue::CreateNull(script_state->GetIsolate());
      case WebGLDebugRendererInfo::kUnmaskedVendorWebgl:
        if (ExtensionEnabled(kWebGLDebugRendererInfoName)) {
+-        return WebGLAny(script_state,
+-                        String(ContextGL()->GetString(GL_VENDOR)));
 +        // CAMOUWOLF: see kUnmaskedRendererWebgl. Written as a pair with it.
++        const String vendor(ContextGL()->GetString(GL_VENDOR));
 +        if (const auto v = base::CamouwolfConfig::Get().GetString("webGl:vendor")) {
 +          return WebGLAny(script_state, String::FromUtf8(*v));
 +        }
-         return WebGLAny(script_state,
-                         String(ContextGL()->GetString(GL_VENDOR)));
++        return WebGLAny(script_state, vendor);
        }
-@@ -4599,6 +4870,38 @@
+       SynthesizeGLError(
+           GL_INVALID_ENUM, "getParameter",
+@@ -4526,6 +4845,12 @@
+     case GL_RENDERBUFFER_DEPTH_SIZE:
+     case GL_RENDERBUFFER_STENCIL_SIZE:
+       ContextGL()->GetRenderbufferParameteriv(target, pname, &value);
++      // CAMOUWOLF: a count the host's driver could not allocate is answered
++      // as the claimed GPU's driver would (CamouwolfSampleCounts).
++      if (pname == GL_RENDERBUFFER_SAMPLES &&
++          renderbuffer_binding_->CamouwolfSamples()) {
++        value = renderbuffer_binding_->CamouwolfSamples();
++      }
+       return WebGLAny(script_state, value);
+     case GL_RENDERBUFFER_INTERNAL_FORMAT:
+       return WebGLAny(script_state, renderbuffer_binding_->InternalFormat());
+@@ -4599,6 +4924,38 @@
        SynthesizeGLError(GL_INVALID_ENUM, "getShaderPrecisionFormat",
                          "invalid precision type");
        return nullptr;
@@ -379,7 +454,7 @@ diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_ba
    }
  
    GLint range[2] = {0, 0};
-@@ -5561,7 +5864,8 @@
+@@ -5561,7 +5918,8 @@
                                               const String& string) {
    if (!ValidateWebGLProgramOrShader("shaderSource", shader))
      return;
@@ -400,7 +475,55 @@ diff --git a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_b
  
  #include "base/compiler_specific.h"
  #include "base/containers/heap_array.h"
-@@ -4838,6 +4839,15 @@
+@@ -659,7 +660,9 @@
+       auto values = base::HeapArray<GLint>::WithSize(length);
+       ContextGL()->GetInternalformativ(target, internalformat, GL_SAMPLES,
+                                        length, values.data());
+-      return WebGLAny(script_state, DOMInt32Array::Create(values));
++      // CAMOUWOLF: the counts the claimed GPU (its MAX_SAMPLES) offers.
++      Vector<GLint> counts = CamouwolfSampleCounts(values.as_span());
++      return WebGLAny(script_state, DOMInt32Array::Create(counts));
+     }
+     default:
+       SynthesizeGLError(GL_INVALID_ENUM, "getInternalformatParameter",
+@@ -931,6 +934,36 @@
+     GLsizei width,
+     GLsizei height,
+     const char* function_name) {
++  // CAMOUWOLF: a count the claimed GPU offers and the host does not is
++  // allocated at the host's largest, and reported as the claimed GPU's driver
++  // would round it up; one above the claim is refused, as that driver would.
++  GLsizei camouwolf_samples = 0;
++  if (samples > 0 && CamouwolfParameterValue(GL_MAX_SAMPLES)) {
++    GLint length = 0;
++    ContextGL()->GetInternalformativ(target, internalformat,
++                                     GL_NUM_SAMPLE_COUNTS, 1, &length);
++    if (length > 0) {
++      auto host = base::HeapArray<GLint>::WithSize(length);
++      ContextGL()->GetInternalformativ(target, internalformat, GL_SAMPLES,
++                                       length, host.data());
++      Vector<GLint> claimed = CamouwolfSampleCounts(host.as_span());
++      if (claimed.empty() || samples > claimed.front()) {
++        renderbuffer_binding_->SetCamouwolfSamples(0);
++        SynthesizeGLError(GL_INVALID_OPERATION, function_name,
++                          "samples out of range");
++        return;
++      }
++      if (samples > host[0]) {
++        for (GLint count : claimed) {
++          if (count >= samples) {
++            camouwolf_samples = count;
++          }
++        }
++        samples = host[0];
++      }
++    }
++  }
++  renderbuffer_binding_->SetCamouwolfSamples(camouwolf_samples);
+   if (!samples) {
+     ContextGL()->RenderbufferStorage(target, internalformat, width, height);
+   } else {
+@@ -4838,6 +4871,15 @@
                                                       GLenum pname) {
    if (isContextLost())
      return ScriptValue::CreateNull(script_state->GetIsolate());
@@ -416,3 +539,26 @@ diff --git a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_b
    switch (pname) {
      case GL_SHADING_LANGUAGE_VERSION: {
        return WebGLAny(
+diff --git a/third_party/blink/renderer/modules/webgl/webgl_renderbuffer.h b/third_party/blink/renderer/modules/webgl/webgl_renderbuffer.h
+--- a/third_party/blink/renderer/modules/webgl/webgl_renderbuffer.h
++++ b/third_party/blink/renderer/modules/webgl/webgl_renderbuffer.h
+@@ -49,6 +49,11 @@
+   GLsizei Width() const { return width_; }
+   GLsizei Height() const { return height_; }
+ 
++  // CAMOUWOLF: the sample count the claimed GPU would have allocated, when
++  // the host's driver allocated fewer; 0 when the host's count stands.
++  void SetCamouwolfSamples(GLsizei samples) { camouwolf_samples_ = samples; }
++  GLsizei CamouwolfSamples() const { return camouwolf_samples_; }
++
+   // Returns:
+   //   -1 if the renderbuffer *used to be* multisampled and *is now*
+   //     single-sampled
+@@ -71,6 +76,7 @@
+   GLenum internal_format_;
+   GLsizei width_, height_;
+   bool is_multisampled_;
++  GLsizei camouwolf_samples_ = 0;
+ 
+   bool has_ever_been_bound_;
+ };

@@ -495,6 +495,22 @@ def test_a_posix_only_include_needs_a_platform_guard(
     assert bool(apis.check_platform_includes()) is flagged
 
 
+def test_a_v8_include_is_looked_up_from_v8s_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    apis = _patch_apis()
+    (tmp_path / "x.patch").write_text(
+        "--- a/v8/src/inspector/x.cc\n+++ b/v8/src/inspector/x.cc\n@@ -1,1 +1,2 @@\n"
+        '+#include "src/inspector/injected-script.h"\n')
+    monkeypatch.setattr(apis, "PATCHES", tmp_path)
+    monkeypatch.setattr(apis, "ADDITIONS", tmp_path / "none")
+    (tmp_path / "none").mkdir()
+    looked_up = []
+    monkeypatch.setattr(apis, "deps_managed_roots", lambda *_: set())
+    monkeypatch.setattr(apis, "exists_upstream", lambda path, *_: looked_up.append(path) or True)
+    monkeypatch.setattr(apis, "save_cache", lambda _: None)
+    assert apis.check_includes("1.0", offline=False, src=None)[0] == []
+    assert looked_up == ["v8/src/inspector/injected-script.h"]
+
+
 @pytest.mark.parametrize("code", [429, 503])
 def test_a_throttled_include_lookup_is_never_read_as_missing(monkeypatch: pytest.MonkeyPatch, code: int) -> None:
     import urllib.error

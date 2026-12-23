@@ -52,13 +52,14 @@ diff --git a/third_party/blink/renderer/core/canvas_interventions/camouwolf_farb
 new file mode 100644
 --- /dev/null
 +++ b/third_party/blink/renderer/core/canvas_interventions/camouwolf_farbling.cc
-@@ -0,0 +1,124 @@
+@@ -0,0 +1,150 @@
 +// Copyright 2026 The Camouwolf Authors.
 +// Use of this source code is governed by a BSD-style license.
 +
 +#include "third_party/blink/renderer/core/canvas_interventions/camouwolf_farbling.h"
 +
 +#include <string>
++#include <vector>
 +
 +#include "base/camouwolf_config.h"
 +#include "base/numerics/byte_conversions.h"
@@ -106,6 +107,20 @@ new file mode 100644
 +  return context->GetSecurityOrigin();
 +}
 +
++// Whether a pixel differs from each pixel beside it: a rasterizer's detail
++// (an antialiased edge, a glyph), which differs between GPUs, rather than a
++// fill or the inside of a shape, which reads back exactly as drawn.
++bool IsDetail(base::span<const uint8_t> pixels, size_t pixel, size_t width) {
++  const size_t count = pixels.size() / 4;
++  auto same = [&](size_t other) {
++    return pixels.subspan(4 * pixel, 4u) == pixels.subspan(4 * other, 4u);
++  };
++  const size_t x = pixel % width;
++  return !(x > 0 && same(pixel - 1)) && !(x + 1 < width && same(pixel + 1)) &&
++         !(pixel >= width && same(pixel - width)) &&
++         !(pixel + width < count && same(pixel + width));
++}
++
 +}  // namespace
 +
 +std::optional<CamouwolfFarblingToken> CamouwolfCanvasFarblingToken(
@@ -140,14 +155,19 @@ new file mode 100644
 +  return token;
 +}
 +
-+// Brave's BraveSessionCache::PerturbPixelsInternal.
++// Brave's BraveSessionCache::PerturbPixelsInternal, its flips moved off any
++// pixel that is not detail: a page that fills a colour and reads it back gets
++// that colour, as from any browser. Which pixels are detail is read before any
++// flip, so a flip does not change where the next one lands.
 +void CamouwolfPerturbPixels(const CamouwolfFarblingToken& token,
 +                            const SkPixmap& pixmap) {
 +  base::span<uint8_t> pixels = gfx::SkPixmapToWritableSpan(pixmap);
 +  const size_t pixel_count = pixels.size() / 4;
-+  if (pixel_count == 0) {
++  const size_t width = pixmap.rowBytes() / 4;
++  if (pixel_count == 0 || width == 0) {
 +    return;
 +  }
++  const std::vector<uint8_t> drawn(pixels.begin(), pixels.end());
 +  auto canvas_key = crypto::hmac::SignSha256(token, pixels);
 +  uint64_t v = base::U64FromNativeEndian(base::span(canvas_key).first<8u>());
 +  for (uint8_t key : canvas_key) {
@@ -156,9 +176,15 @@ new file mode 100644
 +      if (j % 8 == 0) {
 +        bit = key;
 +      }
-+      uint8_t channel = v % 3;
-+      size_t pixel_index = 4 * (v % pixel_count) + channel;
-+      pixels[pixel_index] = pixels[pixel_index] ^ (bit & 0x1);
++      for (int tries = 1;
++           tries < 256 && !IsDetail(drawn, v % pixel_count, width); tries++) {
++        v = LfsrNext(v);
++      }
++      if (IsDetail(drawn, v % pixel_count, width)) {
++        uint8_t channel = v % 3;
++        size_t pixel_index = 4 * (v % pixel_count) + channel;
++        pixels[pixel_index] = pixels[pixel_index] ^ (bit & 0x1);
++      }
 +      bit = bit >> 1;
 +      v = LfsrNext(v);
 +    }
