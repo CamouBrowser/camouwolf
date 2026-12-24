@@ -271,3 +271,21 @@ rules:
     required:
       paths: [browser/patches/0050-inspector-runs-no-page-script.patch]
       pattern: 'hasObjectArgument\(\)'
+
+  - id: driven-input-is-shaped-by-the-browser
+    decision: >-
+      The browser gives each driven event the shape the claimed OS's device
+      gives it, as Camoucat does: text is pasted, a shifted character holds
+      Shift, a wheel call is one notched event, a point is a device pixel, and
+      moves come at a 125 Hz mouse's pace, answered when queued. Timing between
+      commands (paths, dwell, holds, gaps between keys) is the driver's.
+    why: >-
+      A driver cannot set what makes an event look like a device's (deltaMode
+      and notches, coalescing, fractional points, a paste's own events), and
+      Playwright's raw events have none of it; the shape that passed for
+      Camoucat is ported, not reinvented. Pacing one command against the next
+      in the browser would fight a humanizing driver, which owns that timing.
+      tests/playwright/test_input_events.py checks each shape.
+    required:
+      paths: [browser/patches/series]
+      pattern: '^0062-protocol-paste-and-shift\.patch$\s+(#.*\s+)*^0063-protocol-device-pixels\.patch$\s+(#.*\s+)*^0064-protocol-move-coalescing\.patch$'

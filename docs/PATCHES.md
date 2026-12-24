@@ -695,10 +695,10 @@ each OS:
   identity drops a move to the pixel the pointer is on (0063).
 - **Coalescing.** The renderer coalesces protocol mouse moves exactly as it
   coalesces native ones: moves sent faster than frames arrive as one
-  `pointermove` whose `getCoalescedEvents()` holds them all (up to 52 per frame
-  in a 1000 Hz burst). One event per move is the driver's pacing, since
-  Playwright awaits each move's acknowledgement, which comes a frame later.
-  Acknowledging early would let `mouse.move` return before the page saw it.
+  `pointermove` whose `getCoalescedEvents()` holds them all. Upstream answered
+  each move a frame later, when the page had it, so a client's moves arrived
+  one a frame. 0064 sends them at a 125 Hz mouse's pace and answers when
+  queued, holding the session's other commands until the page has the move.
 - **Event timestamps.** Chromium on Windows stamps an event with
   `EventTimeForNow()`, not the 15.6 ms message clock, so there is no tick to
   match. On X11 an event's `timeStamp` carries the X server's millisecond time,
@@ -1340,3 +1340,23 @@ pointer, which gave the page a `pointermove` with no movement. Under a Windows
 or Linux identity a move to the pixel the pointer is on is dropped; a macOS
 mouse repeats positions, so a macOS identity sends it, as in Camoucat.
 `tests/playwright/test_input_events.py`.
+
+### 0064 — protocol moves are coalesced
+
+`content/browser/devtools/protocol/input_handler.cc`,
+`content/browser/devtools/devtools_session.cc`. A real mouse reports moves
+faster than frames, and the page gets one `pointermove` a frame whose
+`getCoalescedEvents()` carries them: stock Chromium under a 125 Hz XTest sweep
+coalesces 2 to 4 a frame. Upstream answered `Input.dispatchMouseEvent` for a
+move once the page had dispatched it, a frame later, so a client's moves
+(`mouse.move(x, y, steps=n)`) arrived one a frame, each by itself. As in
+Camoucat, a move is now sent at least 8 ms after the last, a 125 Hz mouse's
+reports, and one with no button held is answered as soon as the browser has
+queued it. So whatever the client does next still sees the move, the session
+holds the client's commands other than mouse and key events, in order, until
+the page has the move, or for at most 5 s if the page never takes it. Mouse and
+key events need no hold: the page gets them in the order they were sent. A
+move with a button held is answered as upstream, since the page decides at it
+whether a drag starts. A launch with no config keeps upstream's moves.
+`tests/playwright/test_input_events.py`.
+

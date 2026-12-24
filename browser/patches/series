@@ -269,3 +269,9 @@
 # A mouse moves in device pixels and never reports the pixel it is on again
 # (except on macOS), as in Camoucat.
 0063-protocol-device-pixels.patch
+
+# --- protocol moves are coalesced ----------------------------------------------
+# A move is sent 8 ms after the last, as a 125 Hz mouse reports, and answered
+# once queued, so the page coalesces a client's moves as a real mouse's; the
+# session holds other commands until the page has it, as in Camoucat.
+0064-protocol-move-coalescing.patch

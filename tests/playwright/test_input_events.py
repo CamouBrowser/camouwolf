@@ -1,6 +1,6 @@
 """Input that Playwright drives reaches the page as a person's input does.
 
-0038, 0039, 0040, 0062 and 0063 in docs/PATCHES.md.
+0038, 0039, 0040, 0062, 0063 and 0064 in docs/PATCHES.md.
 """
 
 from playwright.async_api import Page
@@ -239,3 +239,30 @@ async def test_the_pointer_is_on_a_device_pixel_and_stays_there(page: Page) -> N
         ["pointermove", 11, 20],
         ["mousemove", 11, 20],
     ]
+
+
+MOVE_LOG = """<script>
+  window.moves = [];
+  addEventListener('pointermove', e => moves.push(e.getCoalescedEvents().length));
+  addEventListener('mousemove', e => window.last = [e.clientX, e.clientY]);
+</script>"""
+
+
+async def test_moves_faster_than_frames_are_coalesced(page: Page) -> None:
+    # A 125 Hz mouse reports about two moves a frame, and the page gets one
+    # pointermove a frame that carries them; every move is in one of them.
+    await page.set_content(MOVE_LOG)
+    await page.mouse.move(10, 10)
+    await page.mouse.move(310, 10, steps=30)
+    await page.wait_for_function("window.last && last[0] === 310")
+    moves = await page.evaluate("moves")
+    assert sum(moves) == 31
+    assert max(moves) >= 2
+    assert len(moves) < 31
+
+
+async def test_what_follows_a_move_sees_it(page: Page) -> None:
+    await page.set_content(MOVE_LOG)
+    for x in range(10, 210, 10):
+        await page.mouse.move(x, 40)
+        assert await page.evaluate("last") == [x, 40]

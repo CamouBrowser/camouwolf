@@ -1,0 +1,261 @@
+diff --git a/content/browser/devtools/protocol/input_handler.cc b/content/browser/devtools/protocol/input_handler.cc
+--- a/content/browser/devtools/protocol/input_handler.cc
++++ b/content/browser/devtools/protocol/input_handler.cc
+@@ -23,6 +23,7 @@
+ #include "base/strings/stringprintf.h"
+ #include "base/strings/utf_string_conversions.h"
+ #include "base/task/single_thread_task_runner.h"
++#include "base/timer/timer.h"
+ #include "base/trace_event/trace_event.h"
+ #include "base/types/expected.h"
+ #include "components/input/render_widget_host_input_event_router.h"
+@@ -697,7 +698,10 @@
+   InputInjector(const InputInjector&) = delete;
+   InputInjector& operator=(const InputInjector&) = delete;
+ 
++  ~InputInjector() override { CamouwolfReleaseCommands(); }
++
+   void Cleanup() {
++    CamouwolfReleaseCommands();
+     for (auto& callback : pending_key_callbacks_)
+       callback->sendSuccess();
+     pending_key_callbacks_.clear();
+@@ -758,13 +762,64 @@
+       return;
+     }
+ 
++    // CAMOUWOLF: a real mouse reports moves faster than frames, and the page
++    // gets one pointermove a frame that coalesces them. Upstream answered a
++    // move once the page had it, a frame later, so a client's moves arrived
++    // one a frame. As in Camoucat, a move is sent at least 8 ms after the last,
++    // a 125 Hz mouse's reports, and one with no button held is answered once
++    // it is queued; the session holds the client's other commands until the
++    // page has it (or kCamouwolfMoveDeadline passes), so what follows a move
++    // still sees it. A move with a button held is answered as upstream, since
++    // the page decides at it whether a drag starts.
++    const bool camouwolf_move =
++        mouse_event.GetType() == blink::WebInputEvent::Type::kMouseMove &&
++        base::CamouwolfConfig::Get().GetString("navigator.platform");
++    if (camouwolf_move) {
++      const base::TimeTicks now = base::TimeTicks::Now();
++      const base::TimeTicks due =
++          owner_->camouwolf_last_move_ + kCamouwolfMoveInterval;
++      if (due > now) {
++        ++camouwolf_delayed_moves_;
++        base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
++            FROM_HERE,
++            base::BindOnce(
++                [](base::WeakPtr<InputInjector> self,
++                   blink::WebMouseEvent event,
++                   std::unique_ptr<DispatchMouseEventCallback> callback) {
++                  if (!self) {
++                    callback->sendFailure(Response::InternalError());
++                    return;
++                  }
++                  --self->camouwolf_delayed_moves_;
++                  self->InjectMouseEvent(event, std::move(callback));
++                },
++                weak_ptr_factory_.GetWeakPtr(), mouse_event,
++                std::move(callback)),
++            due - now);
++        return;
++      }
++      owner_->camouwolf_last_move_ = now;
++    }
++    const bool answer_when_queued =
++        camouwolf_move &&
++        !(mouse_event.GetModifiers() &
++          (blink::WebInputEvent::kLeftButtonDown |
++           blink::WebInputEvent::kMiddleButtonDown |
++           blink::WebInputEvent::kRightButtonDown |
++           blink::WebInputEvent::kBackButtonDown |
++           blink::WebInputEvent::kForwardButtonDown));
++    blink::WebMouseEvent event = mouse_event;
++    if (camouwolf_move) {
++      event.SetTimeStamp(owner_->camouwolf_last_move_);
++    }
++
+     widget_host_->Focus();
+     input_queued_ = false;
+     pending_mouse_callbacks_.push_back(std::move(callback));
+     // This may destroy the injector if the events get discarded.
+     base::WeakPtr<InputHandler::InputInjector> weak_this =
+         weak_ptr_factory_.GetWeakPtr();
+-    widget_host_->ForwardMouseEvent(mouse_event);
++    widget_host_->ForwardMouseEvent(event);
+     if (!weak_this) {
+       return;
+     }
+@@ -772,6 +827,18 @@
+       pending_mouse_callbacks_.back()->sendSuccess();
+       pending_mouse_callbacks_.pop_back();
+       MaybeSelfDestruct();
++    } else if (answer_when_queued) {
++      pending_mouse_callbacks_.back()->sendSuccess();
++      pending_mouse_callbacks_.pop_back();
++      if (camouwolf_queued_moves_++ == 0) {
++        if (DevToolsSession* session = owner_->session()) {
++          session->CamouwolfHoldCommands(true);
++        }
++        camouwolf_deadline_.Start(
++            FROM_HERE, kCamouwolfMoveDeadline,
++            base::BindOnce(&InputInjector::CamouwolfReleaseCommands,
++                           base::Unretained(this)));
++      }
+     }
+   }
+ 
+@@ -848,6 +915,17 @@
+                        const blink::WebInputEvent& event) override {
+     if ((event.GetModifiers() & blink::WebInputEvent::kFromDebugger) == 0)
+       return;
++
++    // CAMOUWOLF: the ack of a move answered when queued (InjectMouseEvent).
++    // Acks come in the order the events were sent.
++    if (event.GetType() == blink::WebInputEvent::Type::kMouseMove &&
++        camouwolf_queued_moves_ > 0) {
++      if (--camouwolf_queued_moves_ == 0) {
++        CamouwolfReleaseCommands();
++        MaybeSelfDestruct();
++      }
++      return;
++    }
+ 
+     if (blink::WebInputEvent::IsKeyboardEventType(event.GetType()) &&
+         !pending_key_callbacks_.empty()) {
+@@ -879,8 +957,16 @@
+     }
+   }
+ 
++  void CamouwolfReleaseCommands() {
++    camouwolf_deadline_.Stop();
++    if (DevToolsSession* session = owner_->session()) {
++      session->CamouwolfHoldCommands(false);
++    }
++  }
++
+   void MaybeSelfDestruct() {
+-    if (!pending_key_callbacks_.empty() || !pending_mouse_callbacks_.empty())
++    if (!pending_key_callbacks_.empty() || !pending_mouse_callbacks_.empty() ||
++        camouwolf_queued_moves_ > 0 || camouwolf_delayed_moves_ > 0)
+       return;
+     if (widget_host_)
+       widget_host_->RemoveInputEventObserver(this);
+@@ -896,6 +982,14 @@
+       pending_key_callbacks_;
+   base::circular_deque<std::unique_ptr<DispatchMouseEventCallback>>
+       pending_mouse_callbacks_;
++  // CAMOUWOLF: moves answered when queued that the page has yet to get, moves
++  // waiting for their send time, and how long the session holds commands.
++  static constexpr base::TimeDelta kCamouwolfMoveInterval =
++      base::Milliseconds(8);
++  static constexpr base::TimeDelta kCamouwolfMoveDeadline = base::Seconds(5);
++  int camouwolf_queued_moves_ = 0;
++  int camouwolf_delayed_moves_ = 0;
++  base::OneShotTimer camouwolf_deadline_;
+   base::WeakPtrFactory<InputHandler::InputInjector> weak_ptr_factory_{this};
+ };
+ 
+diff --git a/content/browser/devtools/protocol/input_handler.h b/content/browser/devtools/protocol/input_handler.h
+--- a/content/browser/devtools/protocol/input_handler.h
++++ b/content/browser/devtools/protocol/input_handler.h
+@@ -359,6 +359,8 @@
+   std::optional<content::WebContents::ScopedIgnoreInputEvents>
+       scoped_ignore_input_events_;
+   bool intercept_drags_ = false;
++  // CAMOUWOLF: when the last mouse move was sent (InputInjector).
++  base::TimeTicks camouwolf_last_move_;
+   DragController drag_controller_;
+   const bool allow_file_access_;
+   const bool allow_sending_input_to_browser_ = false;
+diff --git a/content/browser/devtools/devtools_session.cc b/content/browser/devtools/devtools_session.cc
+--- a/content/browser/devtools/devtools_session.cc
++++ b/content/browser/devtools/devtools_session.cc
+@@ -379,6 +379,20 @@
+ void DevToolsSession::DispatchProtocolMessageInternal(
+     crdtp::Dispatchable dispatchable,
+     base::span<const uint8_t> message) {
++  // CAMOUWOLF: CamouwolfHoldCommands. Once one command waits, every later one
++  // waits behind it, so the client's order is kept.
++  if ((camouwolf_hold_ || !camouwolf_held_.empty()) && !camouwolf_releasing_) {
++    const bool input =
++        crdtp::SpanEquals(crdtp::SpanFrom("Input.dispatchMouseEvent"),
++                          dispatchable.Method()) ||
++        crdtp::SpanEquals(crdtp::SpanFrom("Input.dispatchKeyEvent"),
++                          dispatchable.Method());
++    if (!input || !camouwolf_held_.empty()) {
++      camouwolf_held_.emplace_back(message.begin(), message.end());
++      return;
++    }
++  }
++
+   if ((browser_only_ || runtime_resume_) &&
+       crdtp::SpanEquals(crdtp::SpanFrom(kResumeMethod),
+                         dispatchable.Method())) {
+@@ -398,6 +412,31 @@
+     delegate->HandleCommand(this, message, handle_command_callback_);
+   } else {
+     HandleCommandInternal(std::move(dispatchable), message);
++  }
++}
++
++void DevToolsSession::CamouwolfHoldCommands(bool hold) {
++  camouwolf_hold_ = hold;
++  if (camouwolf_releasing_) {
++    return;
++  }
++  base::WeakPtr<DevToolsSession> self = weak_factory_.GetWeakPtr();
++  while (self && !camouwolf_hold_ && !camouwolf_held_.empty()) {
++    std::vector<uint8_t> message = std::move(camouwolf_held_.front());
++    camouwolf_held_.pop_front();
++    crdtp::Dispatchable dispatchable(
++        crdtp::SpanFrom(message), std::string_view(),
++        [cb = base::BindRepeating(&DevToolsSession::FallThrough,
++                                  weak_factory_.GetWeakPtr())](
++            int call_id, crdtp::span<uint8_t> method,
++            crdtp::span<uint8_t> message, std::string_view fallthrough_data) {
++          cb.Run(call_id, method, message, fallthrough_data);
++        });
++    camouwolf_releasing_ = true;
++    DispatchProtocolMessageInternal(std::move(dispatchable), message);
++    if (self) {
++      camouwolf_releasing_ = false;
++    }
+   }
+ }
+ 
+diff --git a/content/browser/devtools/devtools_session.h b/content/browser/devtools/devtools_session.h
+--- a/content/browser/devtools/devtools_session.h
++++ b/content/browser/devtools/devtools_session.h
+@@ -9,7 +9,9 @@
+ #include <memory>
+ #include <string>
+ #include <type_traits>
+-
++#include <vector>
++
++#include "base/containers/circular_deque.h"
+ #include "base/containers/flat_map.h"
+ #include "base/containers/span.h"
+ #include "base/functional/callback.h"
+@@ -128,6 +130,10 @@
+   };
+   void SuspendSendingMessagesToAgent(SuspendMode mode = SuspendMode::kAll);
+   void ResumeSendingMessagesToAgent();
++  // CAMOUWOLF: while held, the client's commands other than mouse and key
++  // events wait, in order, and are dispatched on release (the input handler's
++  // moves answered before the page has them).
++  void CamouwolfHoldCommands(bool hold);
+   void ClearPendingMessages(bool did_crash);
+ 
+   using HandlersMap =
+@@ -283,6 +289,9 @@
+       new protocol::UberDispatcher(this)};
+ 
+   SuspendMode suspend_mode_ = SuspendMode::kNone;
++  bool camouwolf_hold_ = false;
++  bool camouwolf_releasing_ = false;
++  base::circular_deque<std::vector<uint8_t>> camouwolf_held_;
+ 
+   // Messages that were sent to the agent or queued after suspending.
+   std::list<PendingMessage> pending_messages_;
