@@ -206,7 +206,9 @@ def test_show_cursor_paints_a_ripple_where_automation_clicks(binary: Path) -> No
     def frames(page: Page) -> Tuple[List[bytes], float]:
         """Screencast frames around a click at (200, 150), the first from before
         it, and the frames' pixels per CSS pixel. A frame is sent when the page
-        repaints, so the ripple's frames arrive however slowly this side runs."""
+        repaints, so the ripple's frames arrive however slowly this side runs.
+        The page's own first frames can still show its edge being laid out, so
+        the one before the click is the last of them, once no more come."""
         page.set_content("<body style='background:#fff'></body>")
         session = page.context.new_cdp_session(page)
         got: List[bytes] = []
@@ -219,16 +221,26 @@ def test_show_cursor_paints_a_ripple_where_automation_clicks(binary: Path) -> No
         session.send("Page.startScreencast", {"format": "png"})
         while not got:
             page.wait_for_timeout(50)
+        settled = 0
+        while settled != len(got):
+            settled = len(got)
+            page.wait_for_timeout(300)
+        del got[:-1]
         page.mouse.click(200, 150)
         page.wait_for_timeout(1000)
         return got, Image.open(io.BytesIO(got[0])).width / page.evaluate("innerWidth")
 
+    # Only the square around the click is compared: the page's edge can still
+    # repaint after the first frame, which the ripple has nothing to do with.
+    around = (100, 50, 300, 250)
+
     def changed(binary: Path, **kwargs: Any) -> List[Tuple[float, ...]]:
-        """Where each frame after the first differs from it, in CSS pixels."""
+        """Where each frame after the first differs from it around the click, in CSS pixels."""
         data, scale = with_page(binary, frames, **kwargs)
-        images = [Image.open(io.BytesIO(d)).convert("RGB") for d in data]
+        crop = tuple(round(edge * scale) for edge in around)
+        images = [Image.open(io.BytesIO(d)).convert("RGB").crop(crop) for d in data]
         boxes = [ImageChops.difference(images[0], image).getbbox() for image in images[1:]]
-        return [tuple(edge / scale for edge in box) for box in boxes if box]
+        return [tuple(around[i % 2] + edge / scale for i, edge in enumerate(box)) for box in boxes if box]
 
     on = changed(binary, show_cursor=True)
     assert on and all(box[0] <= 200 <= box[2] and box[1] <= 150 <= box[3] for box in on), on

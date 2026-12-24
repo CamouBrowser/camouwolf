@@ -44,7 +44,9 @@ def decoded(url: str) -> List[int]:
 
 def readback(binary: Path, canvas_noise: bool) -> Dict[str, dict]:
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(**options(binary, canvas_noise=canvas_noise))
+        # A Windows claim: on a GPU canvas a Linux one reads its first
+        # getImageData as Linux Chrome does, unlike later reads (0037).
+        browser = playwright.chromium.launch(**options(binary, os_name="windows", canvas_noise=canvas_noise))
         try:
             page = browser.new_page()
             page.route("https://*.test/", lambda route: route.fulfill(body="<title>canvas</title>",
@@ -86,3 +88,37 @@ def test_a_launch_without_a_token_reads_the_canvas_as_drawn(binary: Path) -> Non
     for site in SITES:
         assert seen[site]["reads"] == [drawn, drawn]
         assert decoded(seen[site]["urls"][0]) == drawn
+
+
+# A flat colour with a sharp-edged square in it: every pixel is the same as one
+# beside it, so each reads back as drawn, as from a browser that farbles nothing.
+FILLS = """() => {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64; canvas.height = 64;
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#f60';
+  context.fillRect(0, 0, 64, 64);
+  context.fillStyle = '#069';
+  context.fillRect(16, 16, 32, 32);
+  const expected = [];
+  for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) {
+    const inner = x >= 16 && x < 48 && y >= 16 && y < 48;
+    expected.push(...(inner ? [0, 0x66, 0x99, 255] : [255, 0x66, 0, 255]));
+  }
+  return {expected, read: Array.from(context.getImageData(0, 0, 64, 64).data), url: canvas.toDataURL()};
+}"""
+
+
+def test_a_fill_reads_back_as_drawn_from_a_farbled_canvas(binary: Path) -> None:
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(**options(binary, os_name="windows", canvas_noise=True))
+        try:
+            page = browser.new_page()
+            page.route("https://a.test/", lambda route: route.fulfill(body="<title>canvas</title>",
+                                                                       content_type="text/html"))
+            page.goto(SITES[0])
+            seen = page.evaluate(FILLS)
+        finally:
+            browser.close()
+    assert seen["read"] == seen["expected"]
+    assert decoded(seen["url"]) == seen["expected"]

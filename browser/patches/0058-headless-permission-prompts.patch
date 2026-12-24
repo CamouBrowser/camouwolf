@@ -1,0 +1,16 @@
+diff --git a/components/permissions/permission_request_manager.cc b/components/permissions/permission_request_manager.cc
+--- a/components/permissions/permission_request_manager.cc
++++ b/components/permissions/permission_request_manager.cc
+@@ -229,10 +229,8 @@
+     return;
+   }
+ 
+-  if (display::Screen::Get()->IsHeadless()) {
+-    request->PermissionDenied();
+-    return;
+-  }
++  // CAMOUWOLF: a headless browser's request waits behind a prompt no one sees,
++  // as a headed one's does until it is answered; denying it at once was a tell.
+ 
+   if (source_frame->IsInactiveAndDisallowActivation(
+           content::DisallowActivationReasonId::kPermissionAddRequest)) {

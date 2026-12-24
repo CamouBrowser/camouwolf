@@ -9,12 +9,13 @@ diff --git a/third_party/blink/renderer/core/frame/screen.cc b/third_party/blink
  #include "base/numerics/safe_conversions.h"
  #include "services/network/public/mojom/permissions_policy/permissions_policy_feature.mojom-blink.h"
  #include "third_party/blink/renderer/core/dom/document.h"
-@@ -87,15 +88,30 @@
+@@ -87,16 +88,34 @@
    return true;
  }
  
 +// CAMOUWOLF: read one screen.* key, falling back to the real value. Stock's
-+// detached-frame answer comes first: a frame whose window is gone reads 0.
++// detached-frame answer comes first: a frame whose window is gone reads 0. The
++// real value is read either way, so a configured one costs a page what it does.
 +//
 +// These are separate keys rather than a rect because the launcher fixes the
 +// four of them to a *coherent* set: a real desktop always has
@@ -25,31 +26,40 @@ diff --git a/third_party/blink/renderer/core/frame/screen.cc b/third_party/blink
  int Screen::height() const {
    if (!DomWindow())
      return 0;
+-  return GetRect(/*available=*/false).height();
++  const int real = GetRect(/*available=*/false).height();
 +  if (const auto v = base::CamouwolfConfig::Get().GetInt("screen.height")) {
 +    return *v;
 +  }
-   return GetRect(/*available=*/false).height();
++  return real;
  }
  
  int Screen::width() const {
    if (!DomWindow())
      return 0;
+-  return GetRect(/*available=*/false).width();
++  const int real = GetRect(/*available=*/false).width();
 +  if (const auto v = base::CamouwolfConfig::Get().GetInt("screen.width")) {
 +    return *v;
 +  }
-   return GetRect(/*available=*/false).width();
++  return real;
  }
  
-@@ -109,36 +125,60 @@
+ unsigned Screen::colorDepth() const {
+@@ -109,37 +128,66 @@
    if (!DomWindow()) {
      return unknown_color_depth;
    }
+-  return GetScreenInfo().depth == 0
+-             ? unknown_color_depth
+-             : base::saturated_cast<unsigned>(GetScreenInfo().depth);
++  const unsigned real = GetScreenInfo().depth == 0
++                            ? unknown_color_depth
++                            : base::saturated_cast<unsigned>(GetScreenInfo().depth);
 +  if (const auto v = base::CamouwolfConfig::Get().GetUint32("screen.colorDepth")) {
 +    return *v;
 +  }
-   return GetScreenInfo().depth == 0
-              ? unknown_color_depth
-              : base::saturated_cast<unsigned>(GetScreenInfo().depth);
++  return real;
  }
  
  unsigned Screen::pixelDepth() const {
@@ -68,40 +78,49 @@ diff --git a/third_party/blink/renderer/core/frame/screen.cc b/third_party/blink
  int Screen::availLeft() const {
    if (!DomWindow())
      return 0;
+-  return GetRect(/*available=*/true).x();
++  const int real = GetRect(/*available=*/true).x();
 +  if (const auto v = base::CamouwolfConfig::Get().GetInt("screen.availLeft")) {
 +    return *v;
 +  }
-   return GetRect(/*available=*/true).x();
++  return real;
  }
  
  int Screen::availTop() const {
    if (!DomWindow())
      return 0;
+-  return GetRect(/*available=*/true).y();
++  const int real = GetRect(/*available=*/true).y();
 +  if (const auto v = base::CamouwolfConfig::Get().GetInt("screen.availTop")) {
 +    return *v;
 +  }
-   return GetRect(/*available=*/true).y();
++  return real;
  }
  
  int Screen::availHeight() const {
    if (!DomWindow())
      return 0;
+-  return GetRect(/*available=*/true).height();
++  const int real = GetRect(/*available=*/true).height();
 +  if (const auto v = base::CamouwolfConfig::Get().GetInt("screen.availHeight")) {
 +    return *v;
 +  }
-   return GetRect(/*available=*/true).height();
++  return real;
  }
  
  int Screen::availWidth() const {
    if (!DomWindow())
      return 0;
+-  return GetRect(/*available=*/true).width();
++  const int real = GetRect(/*available=*/true).width();
 +  if (const auto v = base::CamouwolfConfig::Get().GetInt("screen.availWidth")) {
 +    return *v;
 +  }
-   return GetRect(/*available=*/true).width();
++  return real;
  }
  
-@@ -163,6 +203,15 @@
+ void Screen::Trace(Visitor* visitor) const {
+@@ -163,6 +211,15 @@
    auto* context = GetExecutionContext();
    if (!context->IsFeatureEnabled(
            network::mojom::PermissionsPolicyFeature::kWindowManagement)) {

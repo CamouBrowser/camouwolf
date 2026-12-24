@@ -1,0 +1,56 @@
+diff --git a/third_party/blink/renderer/modules/credentialmanagement/public_key_credential.cc b/third_party/blink/renderer/modules/credentialmanagement/public_key_credential.cc
+--- a/third_party/blink/renderer/modules/credentialmanagement/public_key_credential.cc
++++ b/third_party/blink/renderer/modules/credentialmanagement/public_key_credential.cc
+@@ -7,6 +7,7 @@
+ #include <utility>
+ #include <variant>
+ 
++#include "base/camouwolf_config.h"  // CAMOUWOLF
+ #include "third_party/abseil-cpp/absl/functional/overload.h"
+ #include "third_party/blink/public/mojom/webauthn/authenticator.mojom-shared.h"
+ #include "third_party/blink/renderer/bindings/core/v8/script_promise.h"
+@@ -38,9 +39,19 @@
+ // https://www.w3.org/TR/webauthn/#dom-publickeycredential-type-slot:
+ constexpr char kPublicKeyCredentialType[] = "public-key";
+ 
++// CAMOUWOLF: a capability as the identity's machine answers it: whether it
++// has Windows Hello, a payment extension, the platform's other answers. The
++// host's answer is still computed, so the call costs what it does.
++bool CamouwolfCapability(const char* name, bool host) {
++  const base::DictValue* claimed =
++      base::CamouwolfConfig::Get().GetDict("webauthn:capabilities");
++  return claimed ? claimed->FindBool(name).value_or(host) : host;
++}
++
+ void OnIsUserVerifyingComplete(ScriptPromiseResolver<IDLBoolean>* resolver,
+                                bool available) {
+-  resolver->Resolve(available);
++  resolver->Resolve(
++      CamouwolfCapability("userVerifyingPlatformAuthenticator", available));
+ }
+ 
+ String AuthenticatorAttachmentToString(
+@@ -96,6 +107,11 @@
+     results.emplace_back("extension:remoteClientDataJSON", true);
+   }
+ 
++  // CAMOUWOLF: the keys are this build's, the answers the identity's.
++  for (auto& [name, supported] : results) {
++    supported = CamouwolfCapability(name.Utf8().c_str(), supported);
++  }
++
+   // Results should be sorted lexicographically based on the keys.
+   std::sort(
+       results.begin(), results.end(),
+@@ -228,7 +244,10 @@
+       CredentialManagerProxy::From(script_state)->Authenticator();
+   authenticator->IsConditionalMediationAvailable(
+       BindOnce([](ScriptPromiseResolver<IDLBoolean>* resolver,
+-                  bool available) { resolver->Resolve(available); },
++                  bool available) {
++                 resolver->Resolve(
++                     CamouwolfCapability("conditionalGet", available));
++               },
+                WrapPersistent(resolver)));
+   return promise;
+ }

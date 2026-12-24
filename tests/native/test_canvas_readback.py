@@ -1,11 +1,12 @@
-"""A 2D canvas reads back the same pixels from its first getImageData on.
+"""A 2D canvas reads back as Chrome on the claimed OS reads it.
 
 An accelerated canvas answers its first read from the GPU and, after a few
-reads, from a CPU copy. Ganesh unpremultiplied the GPU read in a shader, which
-rounds low-alpha pixels differently from the CPU, so read 1 differed from read
-2 on Linux and on no real Windows machine (0037). SwiftShader with the
-blocklist ignored gives an accelerated canvas without a GPU, so the runner can
-reproduce it.
+reads, from a CPU copy. Ganesh unpremultiplies the GPU read in a shader, which
+rounds low-alpha pixels differently from the CPU, so read 1 differs from read
+2 in Linux Chrome and in no real Windows Chrome (0037). A Windows claim reads
+the CPU's answer from the first read; a Linux claim keeps Linux Chrome's.
+SwiftShader with the blocklist ignored gives an accelerated canvas without a
+GPU, so the runner can reproduce it.
 """
 
 from __future__ import annotations
@@ -34,18 +35,28 @@ READS = """() => {
 }"""
 
 
-def test_the_first_read_of_an_accelerated_canvas_is_the_rest(binary: Path) -> None:
+def _reads(binary: Path, os_name: str) -> list:
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(**options(binary, args=ACCELERATED))
+        browser = playwright.chromium.launch(**options(binary, os_name=os_name, args=ACCELERATED))
         try:
             status = browser.new_browser_cdp_session().send("SystemInfo.getInfo")["gpu"]["featureStatus"]
             # Without acceleration every read comes from the CPU and the test proves nothing.
             assert status.get("2d_canvas", "").startswith("enabled"), status
             page = browser.new_page()
             page.goto("about:blank")
-            first, second, third = page.evaluate(READS)
+            return page.evaluate(READS)
         finally:
             browser.close()
+
+
+def test_a_windows_claim_reads_the_same_from_the_first_read(binary: Path) -> None:
+    first, second, third = _reads(binary, "windows")
     differ = sum(a != b for a, b in zip(first, second))
     assert differ == 0, f"{differ} channel values of read 1 differ from read 2"
+    assert second == third
+
+
+def test_a_linux_claim_reads_as_linux_chrome(binary: Path) -> None:
+    first, second, third = _reads(binary, "linux")
+    assert first != second, "read 1 came from the CPU, which Linux Chrome's first read never does"
     assert second == third

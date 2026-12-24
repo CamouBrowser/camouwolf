@@ -204,3 +204,56 @@
 # Reporting a console message to a client runs none of the page's script, so a
 # page cannot tell that Playwright enabled the Runtime domain.
 0050-inspector-runs-no-page-script.patch
+# --- Window bounds -------------------------------------------------------------
+# The launcher sets the identity's window size and position with
+# --window-size/--window-position; Chrome's command-line override also rewrote
+# script-opened popups, so window.open() features were lost. Apply it only to a
+# normal browser window.
+0051-window-bounds-normal-window.patch
+# --- HTTP proxy credentials --------------------------------------------------
+# The launch's username and password for an HTTP(S) proxy answer its 407 in the
+# network stack, so Playwright never intercepts requests to answer it.
+0052-http-proxy-credentials.patch
+# --- Protocol evaluation activation ------------------------------------------
+# Playwright evaluates with userGesture, which left the page transient and sticky
+# activation with no input behind it. The main frame's activation is put back
+# when the evaluation ends.
+0053-protocol-evaluate-activation.patch
+# --- Fullscreen under a protocol client ---------------------------------------
+# Playwright's focus emulation counts as a visible capture of the tab, which kept
+# every driven page's fullscreen inside the tab. Under a protocol client the
+# window goes fullscreen, as a person's does.
+0054-fullscreen-under-protocol-client.patch
+# --- No bad-flags infobar -----------------------------------------------------
+# The first tab of a headed launch showed "unsupported command-line flag" for
+# --no-sandbox and --host-resolver-rules, a bar that took its height from the
+# page. The warnings gate answers as its policy does when off.
+0055-no-flag-infobar.patch
+# --- Inspector stack capture --------------------------------------------------
+# With Runtime enabled V8 took a 200-frame trace of every error in case it went
+# uncaught, so a throw's cost followed the stack's depth. The capture is as deep
+# as the page's own Error.stack.
+0056-inspector-stack-capture.patch
+
+# --- Headless font scale ------------------------------------------------------
+# The headless screen never told font rendering its scale, so fallback glyphs
+# were drawn as at scale 1 whatever the device pixel ratio.
+0057-headless-font-scale.patch
+
+# --- Headless permission prompts ----------------------------------------------
+# Headless denied every permission request at once; it now waits behind its
+# prompt as a headed browser's does.
+0058-headless-permission-prompts.patch
+
+# --- Headless fullscreen covers the screen ------------------------------------
+# Headless sized a fullscreen window to the work area, as for a maximized one.
+0059-headless-fullscreen-bounds.patch
+
+# --- Protocol navigation focuses the page -------------------------------------
+# A page Playwright navigated to was left without the focus the address bar held.
+0060-protocol-navigation-focus.patch
+
+# --- WebAuthn capabilities ----------------------------------------------------
+# getClientCapabilities() and its two older questions answered as the host:
+# Linux's payment extension and Windows Hello, whatever the identity's OS.
+0061-webauthn-capabilities.patch

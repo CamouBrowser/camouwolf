@@ -1,0 +1,6 @@
+# The camoucore ref CI installs the launcher from, instead of the release
+# pyproject.toml and npm/package.json pin (ci/README.md, "The driver").
+# camoucore#115, the launcher half of this change, on top of the font list of
+# bundle v2 (camoucore#113). Delete this file once a camoucore release with
+# both is pinned.
+d07df31a1ccd277d4a8747e448f99ae4a06f2ae9

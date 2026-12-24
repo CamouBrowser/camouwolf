@@ -1,6 +1,6 @@
 # The patch series
 
-45 diffs in `browser/patches/`, applied in `series` order against the Chromium
+56 diffs in `browser/patches/`, applied in `series` order against the Chromium
 tag pinned in `browser/upstream.sh`.
 
 Two rules govern all of them:
@@ -85,6 +85,12 @@ processes reconstruct the same identity with no IPC and no mojo plumbing.
   session can flip the bit itself.
 - `platform`, `hardwareConcurrency`, `deviceMemory`, `vendor` are configurable
   and short-circuit the CDP override probes.
+- `userAgent` answers the claimed UA only in a live execution context: a removed
+  or navigated frame whose context is gone still returns `""` (and `appVersion`
+  with it), as stock Chromium does, instead of leaking the claimed UA through a
+  stale `navigator` reference. The claimed string is converted to a Blink string
+  once per renderer, so the getter costs stock's refcount copy rather than two
+  allocations on every read.
 - `hardwareConcurrency` is patched in **two** places — `NavigatorBase` (window)
   and `NavigatorConcurrentHardware` (worker) — because a Worker reporting the
   host's real core count while the window reports a spoofed one is a one-line
@@ -128,6 +134,10 @@ launcher enforces `availHeight < height`: CreepJS computes
 `noTaskbar = (height === availHeight && width === availWidth)` as a
 Like-Headless flag, and that is exactly what stock headless reports.
 
+Each getter reads the host's value before the claim, so a claimed value costs a
+page what the host's does; answered from the config alone it took about 16%
+less time against the same control. `tests/native/test_screen_getter_cost.py`.
+
 Stock's own answers come before a claim: a detached frame's `screen` reads 0
 (24 for the depths), and `isExtended` stays false where the
 `window-management` permissions policy blocks it.
@@ -137,7 +147,8 @@ Stock's own answers come before a claim: a detached frame's `screen` reads 0
 `navigator_language.cc`. Installed *before* the CDP accept-language probe and
 before the `ReduceAcceptLanguage` truncation, so the configured list survives
 intact — real Chrome exposes the full list to JS while sending one language in
-the header, and the launcher models both halves.
+the header, and the launcher models both halves. The key's presence is read
+once per renderer, keeping the config lookup off the per-read path.
 
 ### 0006 — timezone
 
@@ -210,6 +221,15 @@ built-in a configured limit restates before the source leaves the renderer;
 constants to literals anyway. It still enforces the host's limit when it packs
 uniforms: a claimed limit below the host's is not a compile error.
 
+A configured name still makes upstream's call for the host's answer, which is
+dropped: Chrome asks the GPU process for the renderer strings and most limits on
+every call, and an answer from memory alone runs a hundred times faster, which a
+page can time (`tests/native/test_webgl_timing.py`). When the host's answer is
+null, the name is one this context does not take (a WebGL2 limit asked of
+WebGL1, an extension's before it is enabled), and that null and its
+`INVALID_ENUM` are what the page gets, as upstream answers
+(`tests/native/test_webgl_samples.py`).
+
 **`webGl:supportedExtensions` / `webGl2:supportedExtensions`** — a list of
 names, enforced in `ExtensionSupportedAndAllowed()`, the one predicate both
 `getSupportedExtensions()` and `getExtension()` ask, so the two cannot
@@ -235,6 +255,16 @@ then reads D3D11's backend signature (`ALIASED_LINE_WIDTH_RANGE` `[1,1]`,
 OpenGL-only extension. Windows-only extensions the host lacks stay absent: the
 list cannot add. A drawn record whose WebGL1 and WebGL2 readouts do not both name
 its GPU is redrawn, so every identity has its renderer's limits.
+
+A claimed `MAX_SAMPLES` is honoured. `getInternalformatParameter(SAMPLES)`
+offers a format the host offers at its own `MAX_SAMPLES` up to the claimed one,
+halving as drivers list them (`[8,4,2]` under a claim of 16 is
+`[16,8,4,2]`), and drops counts above a lower claim. A multisampled
+renderbuffer asked for at a count only the claimed GPU offers is allocated at
+the host's largest, and `RENDERBUFFER_SAMPLES` answers the claimed count it
+rounds up to; one above the claim is refused with `INVALID_OPERATION`, as that
+driver would (`test_webgl_samples.py`). Before, the counts stopped at the host's
+and the allocation at the claimed `MAX_SAMPLES` failed.
 
 Left out on purpose, following Camoufox: `webGl:contextAttributes` /
 `webGl2:contextAttributes` (Camoufox removed them in 156 — the attributes a
@@ -411,7 +441,8 @@ linux→linux and macos→macos keep the real host palette.
 ### 0021 — font list
 
 `css_font_selector_base.{h,cc}`, `css_font_selector.cc`,
-`offscreen_font_selector.cc`.
+`offscreen_font_selector.cc`, `local_font_face_source.cc`,
+`font_fallback_list.cc`.
 
 The installed-font set is the highest-entropy signal a page can read with no
 permission prompt, and the launcher has always drawn a per-identity subset into
@@ -436,13 +467,27 @@ it came from a CSS generic keyword or from a name the page chose:
   exactly why the gate cannot live there.
 - **Web fonts fall through.** The check sits *after* the `@font-face` lookup: a
   downloaded font is something the page shipped, not evidence about this host.
-- **`FontFallbackList`'s no-selector branch is untouched.** It serves fonts
-  built without a selector — form controls and other non-DOM paths — which are
-  not page-readable and would break visibly if filtered.
+- **`FontFallbackList` asks the selector before the system.** When the
+  selector finds nothing, upstream looks the family up in `FontCache` by name,
+  which rendered every refused family anyway; that lookup now runs only if
+  `IsPlatformFamilyMatchAvailable` (gated) allows it. Its no-selector branch
+  is untouched: it serves fonts built without a selector — form controls and
+  other non-DOM paths — which are not page-readable and would break visibly if
+  filtered.
+- **A name resolves through the face it is served as.** A name the identity
+  claims resolves; on a Linux identity so does one fontconfig serves with a
+  face of a claimed family, as a real Linux machine serves Arial, Courier New
+  and MS Gothic through its substitutes. Windows and macOS have no such
+  substitution, so there a name resolves only if claimed. Consolas, unclaimed, is served as Consolas
+  and does not resolve. The same rule gates `src: local()`, which names a face
+  ("Consolas Bold", a PostScript name) and is looked up by
+  `LocalFontFaceSource` straight from `FontCache`, past the selector.
 
 Camoufox does this by pruning the platform font list behind
 `kFontSystemWhitelistPref`. Chromium has no such pref, so the gate goes on the
 selector instead.
+`tests/native/test_unclaimed_fonts.py` checks that a page finds none of the
+host's fonts but the claimed one, by name or by `local()`.
 
 ### 0022 — the platform UI font
 
@@ -622,11 +667,14 @@ an empty list that no Mac gives.
 ### Window frame geometry
 
 The launcher sets the outer size and position from the identity, and the
-browser lays out its own toolbar in it, so `outerWidth − innerWidth` is 0 and
-`outerHeight − innerHeight` is 87, headless, on a virtual display and headed
-alike. In the recorded Windows and macOS devices the most common frame is a
-maximized window with exactly that: width delta 0 and height delta 87 (or 121
-with the bookmarks bar). Nothing to patch.
+browser lays out its own toolbar in it, so headless `outerWidth − innerWidth` is
+0 and `outerHeight − innerHeight` is 87. In the recorded Windows and macOS
+devices the most common frame is a maximized window with exactly that: width
+delta 0 and height delta 87 (or 121 with the bookmarks bar). Nothing to patch.
+Headed on an X display with no window manager (a bare Xvfb), Chrome draws its
+own frame around an unmaximized window, which adds 24 px to the width delta
+and 25 px to the height delta; under a window manager the maximized window has
+none.
 
 ### `history.length`
 
@@ -729,7 +777,8 @@ mDNS name, as in stock Chrome; a local peer resolving this browser's own
 `.local` name gets the identity address (`MdnsResponder::AddressForOwnName`).
 Datagrams between two peers on this host still flow: a send to the identity
 address goes to loopback, and loopback sources come back as the identity
-address.
+address. That holds for a socket on the wildcard too, which is every socket a
+page without capture permission opens (`test_webrtc_proxied.py`).
 
 The launcher writes the exit IP from `geoip` to `webrtc:ipv4` or `webrtc:ipv6`
 for a proxied launch. A proxied context without either key has no network and
@@ -894,14 +943,17 @@ see "Not yet patched".
 ### 0037 — canvas first read
 
 `mailbox_texture_backing.cc`. An accelerated 2D canvas answers its first
-`getImageData` from the GPU and, after a few reads, from a CPU copy.
-`getImageData` asks for unpremultiplied pixels, and Ganesh unpremultiplied them
-in a shader, which rounds low-alpha pixels differently from the CPU. So read 1
-of a canvas with antialiased text differed from read 2, on Linux GL, Vulkan and
-SwiftShader backends alike, and on no real Windows machine. The backing now reads the
+`getImageData`, and every `toDataURL`, from the GPU and, after a few reads,
+`getImageData` from a CPU copy. Ganesh unpremultiplies the GPU read in a
+shader, which rounds low-alpha pixels differently from the CPU. So in Linux
+Chrome, on GL, Vulkan and SwiftShader backends alike, read 1 of a canvas with
+antialiased text differs from read 2, and on no real Windows machine. For a
+claim of another OS (`navigator.platform` not `Linux …`) the backing reads the
 premultiplied pixels back and unpremultiplies them on the CPU, as the later
-reads do. `--disable-accelerated-2d-canvas` (the `virtual-gpu` launch) never
-had the problem. Regression test: `tests/native/test_canvas_readback.py`.
+reads do. A Linux claim, and a launch with no config, keep upstream's read: the
+CPU's answer there is a canvas hash no Linux Chrome produces.
+`--disable-accelerated-2d-canvas` (the `virtual-gpu` launch) never had the
+difference. Regression test: `tests/native/test_canvas_readback.py`.
 
 ### 0038 — protocol wheel ticks
 
@@ -930,6 +982,13 @@ isolated world and dispatch `input` and `change` there, which made them
 untrusted; the same choice by a user is trusted. An event dispatched from a
 `kInspectorIsolated` world is now trusted. Page script, the main-world
 `dispatch_event` and extension worlds still dispatch untrusted events.
+
+Playwright also dispatches `__playwright_reset_targets__` and
+`__playwright_mark_target__` CustomEvents from that world on the target of every
+click, hover and locator action, and the page's listeners received them. A
+CustomEvent dispatched from a `kInspectorIsolated` world now reaches only
+listeners in such a world. Plain events (a fill's `input` and `change`) still
+reach the page, and so do the CustomEvents extensions dispatch to it.
 
 ### 0041 — SOCKS5 username and password (`proxy:socks5Credentials`)
 
@@ -1004,6 +1063,13 @@ site), with an opaque storage key's nonce added, so a cross-site iframe or
 worker reads its top-level page's key. Pages that are not http or https, and
 launches without the key, are not farbled.
 
+A flip lands only on a pixel that differs from each of the four beside it:
+rasterized detail such as an antialiased edge or a glyph, which is where GPUs
+differ. Brave's flips land anywhere, so a page that fills a colour and reads it
+back finds values a browser never changes, a tell with no database behind it.
+When a flip would land on any other pixel, the LFSR steps on, up to 256 times,
+so the flips stay deterministic; a canvas with no detail reads back as drawn.
+
 Brave farbles the encoder's buffer in place. For a software canvas that buffer
 can be the canvas's own pixels, which would make later reads drift and the
 noise stack up, so `toDataURL` and `toBlob` farble a copy
@@ -1055,7 +1121,7 @@ for bit against its native instructions.
 
 ### 0050 — the inspector runs no page script
 
-`v8/src/inspector/v8-console-message.cc`, `v8/src/inspector/value-mirror.cc`,
+`v8/src/inspector/v8-console-message.{h,cc}`, `v8/src/inspector/injected-script.{h,cc}`, `v8/src/inspector/value-mirror.cc`,
 `v8/src/execution/messages.cc`. Playwright enables the Runtime domain, so the
 inspector describes every value a page logs. For an error it read `stack`,
 `name` and `message`, which ran the page's `Error.prepareStackTrace`, getters
@@ -1067,6 +1133,17 @@ The inspector keeps the property names it has listed in a V8 `Set`, whose
 methods V8 counts as script, so `value-mirror.cc` allows script around those
 calls alone. Without that every logged object reaches the client empty.
 
+Describing a logged object for a client builds a preview, and inside
+`console.log` that made an object take 1.7 times a string, a loop a page can
+time. A message the page logs is now reported from a microtask, after the
+page's script, so neither its preview nor sending it is time the page can
+measure; messages logged while one waits are queued behind it, so the order
+holds. Deferring only objects left a string paying for its send, and an object
+took half a string's time. A message logged in a client's own evaluation
+(`injected-script.{h,cc}` count those) is still reported at once unless it
+logs an object: Playwright's `setContent` logs a marker string it must receive
+before the new document's `load`.
+
 What a client loses, in a reported message only: an error whose `name` or
 `message` is a getter comes under its constructor's name, a preview leaves out
 what a built-in getter answers (a Map's `size`, a typed array's `length`), and
@@ -1074,4 +1151,143 @@ DevTools' custom formatters, off unless a client enables them, do not run.
 
 `tests/native/test_inspector_invisible.py` compares what a page and a worker
 see with the same browser started with no client, and checks that Playwright
-still reads logged errors and objects.
+still reads logged errors and objects; `tests/native/test_console_cost.py`
+times an object against a string.
+
+### 0051 — window bounds for a normal window only
+
+`chrome/browser/ui/browser_window_state.cc`. The launcher conveys the
+identity's window size and position with `--window-size` and `--window-position`.
+Chrome applies that command-line override to every browser window, including a
+popup a page opens with `window.open(url, name, 'width=...,height=...,left=...,top=...')`,
+so the popup ignores the page's features and opens at the browser's own size
+and position. A person's Chrome has no such switch and opens the popup as asked.
+`GetSavedWindowBoundsAndShowState` now applies the command-line override only
+when the window is `TYPE_NORMAL`; popups (and other non-normal windows) keep the
+bounds `window.open` specified.
+
+### 0052 — HTTP proxy username and password (`proxy:httpCredentials`)
+
+`net/http/http_auth_controller.{h,cc}`. Playwright answers an HTTP(S) proxy's
+407 by intercepting every request, which turns the cache off, and a page sees
+what it re-fetches. The launcher gives the credentials to the browser instead,
+keyed like 0041's by the proxy as `host:port` (port 80 for `http://`, 443 for
+`https://` by default), and `SelectNextAuthIdentityToTry` answers a proxy's
+challenge with them once, before the auth cache. A proxy that refuses them gets
+the challenge as before, so a wrong password fails instead of looping
+(`test_http_proxy_auth.py`).
+
+### 0053 — a protocol evaluation activates the page only while it runs
+
+`third_party/blink/renderer/core/inspector/thread_debugger_common_impl.{h,cc}`.
+Playwright's Chromium evaluates every script with `userGesture`, and the
+inspector answered it with a user activation of the page that outlived the
+call: for seconds after it a page's own code could open a popup, play unmuted
+media or call `showPicker()` and `navigator.vibrate()`, and
+`navigator.userActivation.hasBeenActive` stayed true for the page's life, with
+no input event behind any of it. The main frame's activation is now recorded
+when such an evaluation starts and put back when it ends: cleared in every
+frame and in the browser if the page had none, its transient part consumed if
+the page had only sticky activation, left alone if it was already active. What
+the evaluated script itself does while it runs (a `window.open`, a file
+input's `click()`) still has the activation, so Playwright's own use is
+unchanged; a timer or promise it leaves behind runs as page code. An
+evaluation in a child frame keeps upstream's behaviour, since its activation
+reaches ancestors in other processes (`test_protocol_activation.py`).
+
+### 0054 — fullscreen is the window's under a protocol client
+
+`chrome/browser/ui/exclusive_access/fullscreen_controller.cc`. Playwright turns
+on the Emulation domain's focus emulation, which Chrome registers as a visible
+capture of the tab so that a page in the background keeps rendering. Chrome
+keeps the fullscreen of a visibly captured tab inside the tab, as it does for a
+tab shared in a call: `fullscreenElement` was set but `display-mode` stayed
+`browser` and the window was never asked to grow, on every driven page. With a
+protocol client attached, a visible capture is taken as that emulation, and the
+window goes fullscreen; how large it grows is the window manager's. A tab
+shared while a client is attached is the case this gives up.
+`tests/native/test_fullscreen_driven.py`.
+
+### 0055 — no infobar for the launch's switches
+
+`chrome/browser/ui/startup/infobar_utils.cc`. A headed launch's first tab showed
+"You are using an unsupported command-line flag" for `--no-sandbox`, which
+Playwright passes on Linux, and for `--host-resolver-rules`, which a SOCKS proxy
+brings. The bar took 56 px from the page, and a person's Chrome has neither
+switch. `ShouldShowBadFlagsSecurityWarnings()` now answers as the
+`CommandLineFlagSecurityWarningsEnabled` policy does when it is off, which also
+covers the automation bar `--enable-automation` would bring.
+`tests/native/test_no_flag_infobar.py`.
+
+### 0056 — the inspector's error trace is as deep as the page's
+
+`v8/src/inspector/v8-debugger.cc`. With the Runtime domain enabled, as
+Playwright enables it, V8 records a detailed trace of up to 200 frames for every
+error it creates, in case the error goes uncaught and a client is told. A throw
+then cost time in proportion to the stack's depth; a page that times throws at
+depths 10 to 200 fits a line to it (r² 0.66 to 0.95), where with no client the
+cost stays under the timer's resolution (r² 0 to 0.17). The capture is now at
+most 10 frames, V8's default `Error.stackTraceLimit`, so it is as deep as what
+the page's own `Error.stack` records. A client loses frames past the tenth in an
+uncaught exception's reported trace. `tests/native/test_error_stack_cost.py`.
+
+### 0057 — headless draws fallback glyphs at the claimed scale
+
+`ui/ozone/platform/headless/headless_screen.cc`. On Linux a glyph from a
+fallback font (an emoji, a symbol the page's font lacks) takes its rendering
+settings from the browser process, which places glyphs at subpixel offsets when
+the screen's scale is above 1. The X11 and GTK screens tell it the scale; the
+headless screen never did, so with a `window.devicePixelRatio` of 1.25 or 1.5 an
+emoji on a canvas came out differently headless than headed for the same
+identity, and the canvas hash with it. The headless screen now reports the
+primary display's scale, as X11 does. Text in the page's own fonts was already
+the same. `tests/native/test_headless_glyph_positioning.py`.
+
+### 0058 — a headless permission request waits for an answer
+
+`components/permissions/permission_request_manager.cc`. Chromium's headless
+mode denied every permission request as it was made: geolocation failed with
+`PERMISSION_DENIED`, and `getScreenDetails()` and `requestMIDIAccess()` rejected
+with `NotAllowedError`, all within milliseconds. Headed, a request no one answers
+stays pending behind its prompt, and a page can time the difference. The request
+now goes to the prompt in both. `--deny-permission-prompts` still denies.
+`tests/native/test_headless_permission_prompt.py`.
+
+### 0059 — a headless fullscreen covers the whole screen
+
+`ui/ozone/platform/headless/headless_window.cc`. Headless Chromium sized a
+fullscreen window to the display's work area, the size it gives a maximized
+window, so a fullscreen page measured `outerHeight` short of `screen.height` by
+the taskbar, which a headed fullscreen window covers. It now takes the display's
+full bounds, taken in pixels (a round trip through DIPs rounded a 2560-pixel
+screen at 1.5 up to 1708). The launcher gives a headless browser the identity's screen
+(`--screen-info`), so that display is the one the page reads.
+`tests/native/test_headless_fullscreen.py`.
+
+### 0060 — a page a protocol client navigates to has the focus
+
+`content/browser/devtools/protocol/page_handler.cc`. A launch's first tab opens
+on a blank page with the focus in the address bar. A person's navigation of the
+visible tab comes from that bar, and its Enter hands the focus to the page.
+`Page.navigate` left it in the bar, so a Playwright-driven page could not take
+pointer lock (`WrongDocumentError`, where a person's page gets
+`NotAllowedError` without a gesture), none of its frames had focus, and a
+clipboard read was refused instead of waiting. A main-frame navigation of a
+visible tab now focuses the page, as the bar's Enter does.
+`tests/native/test_protocol_navigation_focus.py`.
+
+### 0061 — WebAuthn capabilities are the identity's
+
+`third_party/blink/renderer/modules/credentialmanagement/public_key_credential.cc`.
+`PublicKeyCredential.getClientCapabilities()` answered as the host. On Linux that
+meant no `extension:payment` (Secure Payment Confirmation is on for Windows and
+macOS only) and no user-verifying platform authenticator (Windows Hello), so a
+Windows identity gave a Linux browser's answer. Each answer now comes from
+`webauthn:capabilities`, the identity's recorded record, and
+`isUserVerifyingPlatformAuthenticatorAvailable()` and
+`isConditionalMediationAvailable()` answer from the same record, so the three
+agree. The record's keys stay this build's: a record from another Chrome version
+changes no key, only answers. The host's answers are still computed, so each
+call costs what it does. The launcher claims `hybridTransport` off, because Web
+Bluetooth answers as a machine with no adapter (0019).
+`tests/native/test_webauthn_capabilities.py`.

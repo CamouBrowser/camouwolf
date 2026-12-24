@@ -34,7 +34,12 @@ echo "==> Camouwolf $release on Chromium $version -> $SRC"
 #    the objdir and turns a warm rebuild into a near-full one. Costs a cmp;
 #    saves hours on the incremental path, which is where this runs most.
 echo "--> additions"
+# Every installed path, relative to the tree: with the patched and created
+# files below, what ci/build_inputs.py compares to a seed's out/.
+INSTALLED="$SRC/.camouwolf-installed-files"
+: > "$INSTALLED"
 install_if_changed() {
+  echo "${2#"$SRC/"}" >> "$INSTALLED"
   if [ -f "$2" ] && cmp -s "$1" "$2"; then
     return 0
   fi
