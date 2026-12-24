@@ -689,6 +689,7 @@ Playwright driving this build under Xvfb, against the same input from the X
 server (XTest) and against what Chromium's native event builders produce on
 each OS:
 
+- **Text.** `fill()` and `insert_text()` are pasted (0062).
 - **Coalescing.** The renderer coalesces protocol mouse moves exactly as it
   coalesces native ones: moves sent faster than frames arrive as one
   `pointermove` whose `getCoalescedEvents()` holds them all (up to 52 per frame
@@ -1291,3 +1292,20 @@ changes no key, only answers. The host's answers are still computed, so each
 call costs what it does. The launcher claims `hybridTransport` off, because Web
 Bluetooth answers as a machine with no adapter (0019).
 `tests/native/test_webauthn_capabilities.py`.
+
+### 0062 — protocol text is pasted
+
+`content/browser/devtools/protocol/input_handler.cc`,
+`third_party/blink/renderer/core/clipboard/system_clipboard.cc`,
+`third_party/blink/renderer/core/frame/web_local_frame_impl.cc`. Playwright's
+`fill()` and `keyboard.insert_text()` send `Input.insertText`, which committed
+the text as an IME composition: one `beforeinput`/`input` of `insertText` with
+no key at all, which no person produces. A person enters a whole string by
+pasting it, so, as in Camoucat, the text is pasted: Ctrl+V (Cmd+V for a
+`MacIntel` identity) goes down, the page's own paste runs, firing `paste` with
+the text as `text/plain` and then `insertFromPaste`, and the shortcut comes up.
+The modifier's lead, V's hold and the release's trail are drawn from a person's
+(Dhakal et al., CHI 2018). The paste reads a clipboard that holds only the text;
+the system clipboard is neither read nor written, and a page that cancels the
+`paste` keeps its text, as it would. A launch with no config keeps upstream's
+composition. `tests/playwright/test_input_events.py`.

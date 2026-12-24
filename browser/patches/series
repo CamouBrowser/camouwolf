@@ -257,3 +257,9 @@
 # getClientCapabilities() and its two older questions answered as the host:
 # Linux's payment extension and Windows Hello, whatever the identity's OS.
 0061-webauthn-capabilities.patch
+
+# --- protocol text is pasted ---------------------------------------------------
+# A person enters a whole string by pasting it: Playwright's fill() and
+# insertText() go down as the paste shortcut, the page's own paste runs on the
+# text, and the shortcut comes up, as Camoucat does.
+0062-protocol-text-paste.patch

@@ -68,3 +68,19 @@ skip:
     reason: >-
       Loads a page that calls window.open() on load, with no user gesture; the
       popup blocker is on, so no popup arrives.
+
+  # --- inserted text is pasted -------------------------------------------------
+  #
+  # A person enters a whole string by pasting it, so insert_text() and fill()
+  # send the paste shortcut and the page's own paste runs (0062 in
+  # docs/PATCHES.md), as in Camoucat.
+  - test: tests/async/test_keyboard.py::test_should_only_emit_input_event
+    reason: >-
+      Asserts keyboard.insert_text("hello world") fires one `input` event and
+      no key events, which no person's input does; the paste shortcut's keys
+      come with it.
+  - test: tests/async/test_keyboard.py::test_should_send_a_character_with_send_character
+    reason: >-
+      Asserts insert_text("a") still inserts after the page cancels every
+      keydown. A paste shortcut whose keydown is cancelled pastes nothing, in
+      stock Chrome as here.

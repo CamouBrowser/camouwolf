@@ -1,6 +1,6 @@
 """Input that Playwright drives reaches the page as a person's input does.
 
-0038, 0039 and 0040 in docs/PATCHES.md.
+0038, 0039, 0040 and 0062 in docs/PATCHES.md.
 """
 
 from playwright.async_api import Page
@@ -86,3 +86,61 @@ async def test_an_event_the_page_or_test_dispatches_stays_untrusted(page: Page) 
     )
     await page.dispatch_event("button", "click")
     assert await page.evaluate("window.trusted") == [False, False]
+
+
+PASTE_LOG = """
+    <textarea></textarea>
+    <script>
+      window.log = [];
+      for (const type of ['keydown', 'keypress', 'keyup', 'paste', 'beforeinput', 'input'])
+        addEventListener(type, e => {
+          if (type === 'paste') {
+            window.log.push(['paste', [...e.clipboardData.types], e.clipboardData.getData('text/plain')]);
+            if (window.refusePaste) e.preventDefault();
+          } else if (type.startsWith('key')) {
+            window.log.push([type, e.key, e.ctrlKey, e.metaKey]);
+          } else {
+            window.log.push([type, e.inputType]);
+          }
+        }, true);
+    </script>
+"""
+
+
+def paste_keys(mac: bool, pasted: list) -> list:
+    held = (not mac, mac)
+    modifier = "Meta" if mac else "Control"
+    return [
+        ["keydown", modifier, *held],
+        ["keydown", "v", *held],
+        *pasted,
+        ["keyup", "v", *held],
+        ["keyup", modifier, False, False],
+    ]
+
+
+async def test_filled_text_is_pasted(page: Page) -> None:
+    await page.set_content(PASTE_LOG)
+    await page.fill("textarea", "Hi there, 42!")
+    mac = await page.evaluate("navigator.platform") == "MacIntel"
+    assert await page.evaluate("window.log") == paste_keys(
+        mac,
+        [
+            ["paste", ["text/plain"], "Hi there, 42!"],
+            ["beforeinput", "insertFromPaste"],
+            ["input", "insertFromPaste"],
+        ],
+    )
+    assert await page.input_value("textarea") == "Hi there, 42!"
+
+
+async def test_a_page_that_refuses_the_paste_keeps_its_text(page: Page) -> None:
+    await page.set_content(PASTE_LOG)
+    await page.evaluate("window.refusePaste = true")
+    await page.focus("textarea")
+    await page.keyboard.insert_text("typed")
+    mac = await page.evaluate("navigator.platform") == "MacIntel"
+    assert await page.evaluate("window.log") == paste_keys(
+        mac, [["paste", ["text/plain"], "typed"]]
+    )
+    assert await page.input_value("textarea") == ""

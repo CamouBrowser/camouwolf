@@ -1,0 +1,260 @@
+diff --git a/content/browser/devtools/protocol/input_handler.cc b/content/browser/devtools/protocol/input_handler.cc
+--- a/content/browser/devtools/protocol/input_handler.cc
++++ b/content/browser/devtools/protocol/input_handler.cc
+@@ -7,6 +7,7 @@
+ #include <stddef.h>
+ 
+ #include <cmath>
++#include <numbers>
+ #include <limits>
+ #include <memory>
+ #include <tuple>
+@@ -21,6 +22,8 @@
+ #include "base/memory/raw_ptr.h"
+ #include "base/strings/string_split.h"
+ #include "base/strings/stringprintf.h"
++#include "base/camouwolf_config.h"  // CAMOUWOLF
++#include "base/rand_util.h"
+ #include "base/strings/utf_string_conversions.h"
+ #include "base/task/single_thread_task_runner.h"
+ #include "base/trace_event/trace_event.h"
+@@ -54,7 +57,10 @@
+ #include "ui/events/blink/web_input_event_traits.h"
+ #include "ui/events/event_constants.h"
+ #include "ui/events/gesture_detection/gesture_provider_config_helper.h"
++#include "ui/events/keycodes/dom/dom_code.h"
++#include "ui/events/keycodes/dom/dom_key.h"
+ #include "ui/events/keycodes/dom/keycode_converter.h"
++#include "ui/events/keycodes/keyboard_codes.h"
+ #include "ui/gfx/geometry/point_f.h"
+ #include "ui/gfx/range/range.h"
+ 
+@@ -639,6 +645,84 @@
+     const gfx::PointF& point_in_widget) {
+   gfx::Rect view_bounds_in_screen = view.GetViewBounds();
+   return point_in_widget + view_bounds_in_screen.OffsetFromOrigin();
++}
++
++// CAMOUWOLF: a person enters a whole string by pasting it, so a client's text
++// (Playwright's fill() and insertText()) is pasted: the paste shortcut goes
++// down, the page's own paste runs on the text (blink's ScopedProtocolPaste),
++// and the shortcut comes up. Lead, hold and trail are a person's, the figures
++// Camoucat's input/HumanDelay.js uses (Dhakal et al., CHI 2018).
++base::TimeDelta CamouwolfHumanDelay(double mean, double sd, double min) {
++  const double n = std::sqrt(-2 * std::log(1 - base::RandDouble())) *
++                   std::cos(2 * std::numbers::pi * base::RandDouble());
++  return base::Milliseconds(std::max(min, mean + sd * n));
++}
++
++input::NativeWebKeyboardEvent CamouwolfPasteKey(
++    blink::WebInputEvent::Type type,
++    bool mac,
++    bool shortcut_key,
++    bool held) {
++  int modifiers = blink::WebInputEvent::kFromDebugger;
++  if (held) {
++    modifiers |= mac ? blink::WebInputEvent::kMetaKey
++                     : blink::WebInputEvent::kControlKey;
++  }
++  if (!shortcut_key) {
++    modifiers |= blink::WebInputEvent::kIsLeft;
++  }
++  input::NativeWebKeyboardEvent event(type, modifiers, base::TimeTicks::Now());
++  if (shortcut_key) {
++    event.windows_key_code = ui::VKEY_V;
++    event.dom_code = static_cast<int>(ui::DomCode::US_V);
++    event.dom_key = static_cast<int>(ui::DomKey::FromCharacter('v'));
++  } else {
++    event.windows_key_code = mac ? ui::VKEY_LWIN : ui::VKEY_CONTROL;
++    event.dom_code = static_cast<int>(mac ? ui::DomCode::META_LEFT
++                                          : ui::DomCode::CONTROL_LEFT);
++    event.dom_key =
++        static_cast<int>(mac ? ui::DomKey::META : ui::DomKey::CONTROL);
++  }
++  event.skip_if_unhandled = true;
++  return event;
++}
++
++// Step 0 presses the modifier, 1 the V that carries the paste, 2 releases V
++// and 3 the modifier; `done` runs once the page has handled them all.
++void CamouwolfPasteStep(base::WeakPtr<RenderWidgetHostImpl> host,
++                        int step,
++                        bool mac,
++                        std::string text,
++                        base::OnceClosure done) {
++  if (!host) {
++    std::move(done).Run();
++    return;
++  }
++  using Type = blink::WebInputEvent::Type;
++  std::vector<blink::mojom::EditCommandPtr> commands;
++  base::TimeDelta wait;
++  const bool shortcut_key = step == 1 || step == 2;
++  const Type type = step < 2 ? Type::kRawKeyDown : Type::kKeyUp;
++  if (step == 0) {
++    wait = CamouwolfHumanDelay(62.5, 16, 35);
++  } else if (step == 1) {
++    commands.push_back(blink::mojom::EditCommand::New("CamouwolfPaste", text));
++    wait = CamouwolfHumanDelay(116.25, 23.88, 50);
++  } else if (step == 2) {
++    wait = CamouwolfHumanDelay(42.5, 13, 20);
++  }
++  host->ForwardKeyboardEventWithCommands(
++      CamouwolfPasteKey(type, mac, shortcut_key, step < 3), ui::LatencyInfo(),
++      std::move(commands));
++  if (step == 3) {
++    host->GetWidgetInputHandler()->WaitForInputProcessed(std::move(done));
++    return;
++  }
++  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
++      FROM_HERE,
++      base::BindOnce(&CamouwolfPasteStep, host, step + 1, mac, std::move(text),
++                     std::move(done)),
++      wait);
+ }
+ 
+ }  // namespace
+@@ -1306,6 +1390,16 @@
+ 
+   base::OnceClosure closure =
+       base::BindOnce(&InsertTextCallback::sendSuccess, std::move(callback));
++
++  // CAMOUWOLF: pasted, with Cmd+V for a Mac identity (CamouwolfPasteStep).
++  const auto platform =
++      base::CamouwolfConfig::Get().GetString("navigator.platform");
++  if (platform && !text.empty()) {
++    widget_host->Focus();
++    CamouwolfPasteStep(widget_host->GetWeakPtr(), 0, *platform == "MacIntel",
++                       text, std::move(closure));
++    return;
++  }
+ 
+   widget_host->Focus();
+   widget_host->GetWidgetInputHandler()->ImeCommitText(
+diff --git a/third_party/blink/renderer/core/clipboard/system_clipboard.cc b/third_party/blink/renderer/core/clipboard/system_clipboard.cc
+--- a/third_party/blink/renderer/core/clipboard/system_clipboard.cc
++++ b/third_party/blink/renderer/core/clipboard/system_clipboard.cc
+@@ -89,6 +89,9 @@
+ }
+ 
+ bool SystemClipboard::IsFormatAvailable(blink::mojom::ClipboardFormat format) {
++  if (protocol_paste_) {
++    return format == mojom::blink::ClipboardFormat::kPlaintext;
++  }
+   if (!IsValidBufferType(buffer_) || !clipboard_.is_bound())
+     return false;
+   bool result = false;
+@@ -97,6 +100,9 @@
+ }
+ 
+ absl::uint128 SystemClipboard::SequenceNumber() {
++  if (protocol_paste_) {
++    return protocol_paste_sequence_number_;
++  }
+   if (!IsValidBufferType(buffer_) || !clipboard_.is_bound())
+     return 0;
+   absl::uint128 result;
+@@ -105,6 +111,9 @@
+ }
+ 
+ Vector<String> SystemClipboard::ReadAvailableTypes() {
++  if (protocol_paste_) {
++    return {String(ui::kMimeTypePlainText)};
++  }
+   if (!IsValidBufferType(buffer_) || !clipboard_.is_bound())
+     return {};
+   Vector<String> types;
+@@ -372,6 +381,9 @@
+ }
+ 
+ String SystemClipboard::ReadDataTransferCustomData(const String& type) {
++  if (protocol_paste_) {
++    return String();
++  }
+   if (!IsValidBufferType(buffer_) || !clipboard_.is_bound())
+     return String();
+ 
+@@ -738,4 +750,28 @@
+   clipboard_.DropSnapshot();
+ }
+ 
++ScopedProtocolPaste::ScopedProtocolPaste(SystemClipboard& clipboard,
++                                         const String& text)
++    : clipboard_(clipboard) {
++  clipboard.protocol_paste_sequence_number_ = clipboard.SequenceNumber();
++  clipboard.protocol_paste_ = true;
++  // Every read a paste makes is answered from the snapshot: the text, and an
++  // empty value (not an absent one, which would ask the system) for the rest.
++  clipboard.TakeSnapshot();
++  for (auto buffer : {mojom::blink::ClipboardBuffer::kStandard,
++                      mojom::blink::ClipboardBuffer::kSelection}) {
++    clipboard.snapshot_->SetPlainText(buffer, text);
++    clipboard.snapshot_->SetHtml(buffer, g_empty_string, KURL(), 0, 0);
++    clipboard.snapshot_->SetRtf(buffer, g_empty_string);
++    clipboard.snapshot_->SetPng(buffer, mojo_base::BigBuffer());
++    auto files = mojom::blink::ClipboardFiles::New();
++    clipboard.snapshot_->SetFiles(buffer, files);
++  }
++}
++
++ScopedProtocolPaste::~ScopedProtocolPaste() {
++  clipboard_.DropSnapshot();
++  clipboard_.protocol_paste_ = false;
++}
++
+ }  // namespace blink
+diff --git a/third_party/blink/renderer/core/clipboard/system_clipboard.h b/third_party/blink/renderer/core/clipboard/system_clipboard.h
+--- a/third_party/blink/renderer/core/clipboard/system_clipboard.h
++++ b/third_party/blink/renderer/core/clipboard/system_clipboard.h
+@@ -266,6 +266,11 @@
+   std::unique_ptr<Snapshot> snapshot_;
+   size_t snapshot_count_ = 0;
+ 
++  // CAMOUWOLF: set while a ScopedProtocolPaste is in scope.
++  bool protocol_paste_ = false;
++  absl::uint128 protocol_paste_sequence_number_ = 0;
++  friend class ScopedProtocolPaste;
++
+   // A data from the most recent clipboard change notification.
+   // TODO(crbug.com/457463706): Possibly move this data somewhere within
+   // `ClipboardChangeEventController` or similar place.
+@@ -291,6 +296,20 @@
+   SystemClipboard& clipboard_;
+ };
+ 
++// CAMOUWOLF: a client's text (Input.insertText) is pasted, as a person enters a
++// whole string. While in scope, a paste reads a clipboard that holds only
++// `text`, as plain text; the system clipboard is neither read nor written.
++class CORE_EXPORT ScopedProtocolPaste {
++  STACK_ALLOCATED();
++
++ public:
++  ScopedProtocolPaste(SystemClipboard& clipboard, const String& text);
++  ~ScopedProtocolPaste();
++
++ private:
++  SystemClipboard& clipboard_;
++};
++
+ }  // namespace blink
+ 
+ #endif  // THIRD_PARTY_BLINK_RENDERER_CORE_CLIPBOARD_SYSTEM_CLIPBOARD_H_
+diff --git a/third_party/blink/renderer/core/frame/web_local_frame_impl.cc b/third_party/blink/renderer/core/frame/web_local_frame_impl.cc
+--- a/third_party/blink/renderer/core/frame/web_local_frame_impl.cc
++++ b/third_party/blink/renderer/core/frame/web_local_frame_impl.cc
+@@ -1447,6 +1447,15 @@
+                                        const WebString& value) {
+   DCHECK(GetFrame());
+ 
++  // CAMOUWOLF: the browser's paste shortcut for a client's text
++  // (Input.insertText) carries this command: the page's own paste runs, as
++  // for Ctrl+V, on that text. Only the browser sends it; a page's
++  // execCommand() does not come here.
++  if (name == "CamouwolfPaste") {
++    ScopedProtocolPaste paste(*GetFrame()->GetSystemClipboard(), value);
++    return GetFrame()->GetEditor().ExecuteCommand("Paste");
++  }
++
+   WebPluginContainerImpl* plugin_container =
+       GetFrame()->GetWebPluginContainer();
+   if (plugin_container && plugin_container->ExecuteEditCommand(name, value))
