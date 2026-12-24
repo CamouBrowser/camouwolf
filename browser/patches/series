@@ -204,3 +204,9 @@
 # Reporting a console message to a client runs none of the page's script, so a
 # page cannot tell that Playwright enabled the Runtime domain.
 0050-inspector-runs-no-page-script.patch
+
+# --- HTTP/3 through a SOCKS5 proxy --------------------------------------------
+# Behind a SOCKS5 proxy every request went over TCP, where Chrome at the exit
+# speaks HTTP/3. QUIC and WebTransport now go through the proxy's UDP ASSOCIATE
+# relay, on code shared with 0031.
+0062-http3-socks5-udp.patch

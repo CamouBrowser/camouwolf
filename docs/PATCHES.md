@@ -939,7 +939,7 @@ proxy that wants a password refused every connection. The client now offers
 username/password (RFC 1929) beside no authentication when the launch gave
 credentials for that proxy, and sends them if the proxy picks that method; a
 refusal fails the connection. The page path (CONNECT) and WebRTC's relay
-(UDP ASSOCIATE) share the greeting and request builders.
+(UDP ASSOCIATE) share the greeting and request builders, as does QUIC's (0062).
 
 The launcher takes the credentials off the proxy Playwright sees and writes
 them to `proxy:socks5Credentials`, keyed by the proxy as `host:port` (lowercase,
@@ -1075,3 +1075,65 @@ DevTools' custom formatters, off unless a client enables them, do not run.
 `tests/native/test_inspector_invisible.py` compares what a page and a worker
 see with the same browser started with no client, and checks that Playwright
 still reads logged errors and objects.
+
+### 0062 — HTTP/3 through a SOCKS5 proxy
+
+`net/http/http_stream_factory_job.cc`, `net/quic/`, plus
+`browser/additions/camouwolfsocks/`. Chromium carries QUIC only over QUIC
+proxies, so behind a SOCKS5 proxy every request went over TCP and WebTransport
+failed, where Chrome at the exit speaks HTTP/3 to any origin that offers it.
+QUIC now goes through the proxy's UDP ASSOCIATE relay (RFC 1928 section 7). It
+needs no switch; an HTTP proxy, a SOCKS4 proxy, a proxy chain and an unproxied
+launch behave as before.
+
+- `Socks5UdpAssociation` makes the association and holds its control connection:
+  greeting, 0041's password, the relay address rules, a ten-second limit. 0031's
+  WebRTC socket uses the same class and the same datagram headers.
+- `Socks5UdpClientSocket` is the UDP socket a QUIC connection writes to. Each
+  connection has an association of its own, as each has a socket of its own
+  without a proxy. The origin's name goes to the proxy, which resolves it;
+  nothing is looked up here but the proxy's own name. Once the origin has
+  answered, datagrams go to the address it answered from, because a proxy may
+  resolve the name again for each datagram.
+- `QuicSessionPool::Socks5Job` makes the association, then the same handshake a
+  direct job makes.
+- `DedicatedWebTransportHttp3Client` does the same for a WebTransport session.
+
+**What the origin sees.** The ClientHello, the transport parameters and the
+packet sizes are the unproxied browser's. The relay header is on top of the
+packet, not taken out of it, so the hop to the relay may be fragmented where a
+direct packet may not. A proxy reached over IPv6 does not shorten the packets.
+Until a path is measured, QUIC repeats its ClientHello when no answer comes in
+the time a 100 ms round trip takes; the proxy's own round trip is added to that,
+so a slow proxy does not cause a repeat a machine at the exit would not send.
+The measured round trip is remembered for the next connection as it is without a
+proxy.
+
+**When TCP joins.** Until QUIC has worked for the context, TCP starts at once, as
+in stock. After that, stock gives QUIC a head start, counted from the end of the
+DNS lookup. Here it is counted from the relay being granted, or from half a
+second after asking if the proxy has not answered. A proxy that refuses UDP,
+ignores the request or drops the datagrams therefore costs a page nothing on its
+first requests, and Chrome then marks the origin's HTTP/3 broken as it does on a
+network that blocks UDP. If the proxy ends an association in use, the connection
+is closed at once and its requests are sent again over TCP.
+
+**Connections are not shared by address.** Chrome reuses a connection for
+another host when both resolve to one address. Here every connection's address is
+the proxy's, so that test is skipped; a connection is shared only when the server
+names the other host itself.
+
+**What differs from Chrome at the exit.**
+
+- HTTP/3 is learned from `Alt-Svc`, so the first connection to an origin is TCP.
+  Chrome can also learn it from the origin's HTTPS DNS record, before the first
+  connection. That record is not looked up behind a proxy: the lookup would leave
+  from this machine.
+- A connection does not move to a new port when its path degrades, and does not
+  follow a server's preferred address.
+- ECN marks reach the origin only if the proxy copies them.
+
+`tests/native/test_http3_proxied.py` runs a proxy and HTTP/3 origins of its own
+and checks each of these: the relay, the names, refusal, silence, dropped
+datagrams, a lost association, an HTTP proxy, two contexts on two proxies,
+WebTransport, and the handshake against an unproxied launch.

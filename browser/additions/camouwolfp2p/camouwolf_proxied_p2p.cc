@@ -25,7 +25,6 @@
 #include "net/proxy_resolution/proxy_resolution_request.h"
 #include "net/proxy_resolution/proxy_resolution_service.h"
 #include "net/socket/client_socket_factory.h"
-#include "net/socket/stream_socket.h"
 #include "net/url_request/url_request_context.h"
 #include "url/gurl.h"
 
@@ -41,8 +40,6 @@ namespace {
 // Playwright and the launcher write apply to every URL alike.
 constexpr char kProbeUrl[] = "https://webrtc.invalid/";
 
-// RFC 1928 section 7: RSV, FRAG, ATYP, then up to a 255-byte name and a port.
-constexpr size_t kMaxHeader = 4 + 1 + 255 + 2;
 // Datagrams held while the association is made, or the socket is busy; a
 // kernel's send buffer drops beyond its size too.
 constexpr size_t kMaxQueued = 256;
@@ -75,20 +72,6 @@ std::optional<std::string> NameForPlaceholder(const net::IPAddress& address) {
     return std::nullopt;
   }
   return Names()[index - 1];
-}
-
-void AppendAddress(std::vector<uint8_t>& out, const net::IPAddress& address) {
-  out.push_back(address.IsIPv4() ? 1 : 4);
-  out.insert(out.end(), address.bytes().begin(), address.bytes().end());
-}
-
-void AppendPort(std::vector<uint8_t>& out, uint16_t port) {
-  out.push_back(port >> 8);
-  out.push_back(port & 0xff);
-}
-
-uint16_t PortAt(base::span<const uint8_t> data, size_t at) {
-  return (data[at] << 8) | data[at + 1];
 }
 
 std::unique_ptr<net::DatagramServerSocket> CreateUdpSocket(
@@ -272,15 +255,13 @@ int ProxiedUdpSocket::Listen(const net::IPEndPoint& address) {
     state_ = State::kClosed;
     return net::OK;
   }
-  control_ = client_socket_factory_->CreateTransportClientSocket(
-      net::AddressList(*socks5_), net::handles::kInvalidNetworkHandle,
-      nullptr, nullptr, socket_->NetLog().net_log(), net::NetLogSource());
-  control_buf_ = base::MakeRefCounted<net::IOBufferWithSize>(512);
-  result = control_->Connect(
-      base::BindOnce(&ProxiedUdpSocket::OnConnected, base::Unretained(this)));
-  if (result != net::ERR_IO_PENDING) {
-    OnConnected(result);
-  }
+  association_ = std::make_unique<net::Socks5UdpAssociation>(
+      net::AddressList(*socks5_), credentials_, client_socket_factory_,
+      traffic_annotation_, socket_->NetLog().net_log());
+  association_->set_closed_callback(base::BindOnce(
+      &ProxiedUdpSocket::OnAssociationClosed, base::Unretained(this)));
+  association_->Start(
+      base::BindOnce(&ProxiedUdpSocket::OnAssociated, base::Unretained(this)));
   return net::OK;
 }
 
@@ -364,166 +345,14 @@ net::DscpAndEcn ProxiedUdpSocket::GetLastTos() const {
   return socket_->GetLastTos();
 }
 
-void ProxiedUdpSocket::OnConnected(int result) {
-  if (result != net::OK) {
-    Fail();
-    return;
-  }
-  Write(net::Socks5Greeting(credentials_.has_value()),
-        base::BindOnce(&ProxiedUdpSocket::Read, base::Unretained(this), 2,
-                       base::BindOnce(&ProxiedUdpSocket::OnMethod,
-                                      base::Unretained(this))));
-}
-
-void ProxiedUdpSocket::OnMethod() {
-  // Method 2 is username/password (RFC 1929), offered only with credentials.
-  const bool password = credentials_ && control_in_[1] == 2;
-  if (control_in_[0] != 5 || (control_in_[1] != 0 && !password)) {
-    Fail();
-    return;
-  }
-  control_in_.clear();
-  if (password) {
-    Write(net::Socks5PasswordRequest(*credentials_),
-          base::BindOnce(&ProxiedUdpSocket::Read, base::Unretained(this), 2,
-                         base::BindOnce(&ProxiedUdpSocket::OnAuthenticated,
-                                        base::Unretained(this))));
-    return;
-  }
-  OnAuthenticated();
-}
-
-void ProxiedUdpSocket::OnAuthenticated() {
-  if (!control_in_.empty() && control_in_[1] != 0) {
-    Fail();
-    return;
-  }
-  control_in_.clear();
-  // UDP ASSOCIATE, from an address not known yet (RFC 1928 section 4).
-  std::vector<uint8_t> request = {5, 3, 0};
-  AppendAddress(request, socks5_->address().IsIPv4()
-                             ? net::IPAddress::IPv4AllZeros()
-                             : net::IPAddress::IPv6AllZeros());
-  AppendPort(request, 0);
-  Write(std::move(request),
-        base::BindOnce(&ProxiedUdpSocket::Read, base::Unretained(this), 5,
-                       base::BindOnce(&ProxiedUdpSocket::OnReplyHead,
-                                      base::Unretained(this))));
-}
-
-void ProxiedUdpSocket::OnReplyHead() {
-  const uint8_t type = control_in_[3];
-  if (control_in_[0] != 5 || control_in_[1] != 0 ||
-      (type != 1 && type != 3 && type != 4)) {
-    Fail();
-    return;
-  }
-  Read(type == 1 ? 10 : type == 4 ? 22 : 7 + control_in_[4],
-       base::BindOnce(&ProxiedUdpSocket::OnReply, base::Unretained(this)));
-}
-
-void ProxiedUdpSocket::OnReply() {
-  base::span<const uint8_t> reply(control_in_);
-  const uint8_t type = reply[3];
-  net::IPAddress bound;
-  if (type != 3) {
-    bound = net::IPAddress(reply.subspan(4u, type == 1 ? 4u : 16u));
-  }
-  // An unspecified BND.ADDR means the proxy's own address (RFC 1928 section
-  // 6); so does a name, or a private address from a public proxy, which is
-  // the proxy's side of a NAT.
-  if (!bound.IsValid() || bound.IsZero() ||
-      (!bound.IsPubliclyRoutable() &&
-       socks5_->address().IsPubliclyRoutable())) {
-    bound = socks5_->address();
-  }
-  relay_ = net::IPEndPoint(bound, PortAt(reply, reply.size() - 2));
-  state_ = State::kRelaying;
+void ProxiedUdpSocket::OnAssociated(int result) {
+  state_ = result == net::OK ? State::kRelaying : State::kClosed;
   Pump();
-  Watch();
 }
 
-// The association lasts as long as the control connection (RFC 1928
-// section 7).
-void ProxiedUdpSocket::Watch() {
-  control_in_.clear();
-  Read(1, base::BindOnce(&ProxiedUdpSocket::Watch, base::Unretained(this)));
-}
-
-void ProxiedUdpSocket::Fail() {
+void ProxiedUdpSocket::OnAssociationClosed() {
   state_ = State::kClosed;
-  control_.reset();
   Pump();
-}
-
-void ProxiedUdpSocket::Write(std::vector<uint8_t> bytes,
-                             base::OnceClosure then) {
-  size_t size = bytes.size();
-  control_out_ = base::MakeRefCounted<net::DrainableIOBuffer>(
-      base::MakeRefCounted<net::VectorIOBuffer>(std::move(bytes)), size);
-  control_then_ = std::move(then);
-  DoWrite();
-}
-
-void ProxiedUdpSocket::DoWrite() {
-  while (control_out_->BytesRemaining() > 0) {
-    int result = control_->Write(
-        control_out_.get(), control_out_->BytesRemaining(),
-        base::BindOnce(&ProxiedUdpSocket::OnWritten, base::Unretained(this)),
-        traffic_annotation_);
-    if (result == net::ERR_IO_PENDING) {
-      return;
-    }
-    if (result <= 0) {
-      Fail();
-      return;
-    }
-    control_out_->DidConsume(result);
-  }
-  std::move(control_then_).Run();
-}
-
-void ProxiedUdpSocket::OnWritten(int result) {
-  if (result <= 0) {
-    Fail();
-    return;
-  }
-  control_out_->DidConsume(result);
-  DoWrite();
-}
-
-void ProxiedUdpSocket::Read(size_t size, base::OnceClosure then) {
-  control_want_ = size;
-  control_then_ = std::move(then);
-  DoRead();
-}
-
-void ProxiedUdpSocket::DoRead() {
-  while (control_in_.size() < control_want_) {
-    int result = control_->Read(
-        control_buf_.get(), control_buf_->size(),
-        base::BindOnce(&ProxiedUdpSocket::OnRead, base::Unretained(this)));
-    if (result == net::ERR_IO_PENDING) {
-      return;
-    }
-    if (result <= 0) {
-      Fail();
-      return;
-    }
-    auto got = control_buf_->first(static_cast<size_t>(result));
-    control_in_.insert(control_in_.end(), got.begin(), got.end());
-  }
-  std::move(control_then_).Run();
-}
-
-void ProxiedUdpSocket::OnRead(int result) {
-  if (result <= 0) {
-    Fail();
-    return;
-  }
-  auto got = control_buf_->first(static_cast<size_t>(result));
-  control_in_.insert(control_in_.end(), got.begin(), got.end());
-  DoRead();
 }
 
 int ProxiedUdpSocket::SendTo(net::IOBuffer* buf,
@@ -538,17 +367,14 @@ int ProxiedUdpSocket::SendTo(net::IOBuffer* buf,
     Queue({base::MakeRefCounted<net::VectorIOBuffer>(payload), buf_len, false,
            net::IPEndPoint(loopback_, address.port())});
   } else if (state_ != State::kClosed) {
-    std::vector<uint8_t> datagram = {0, 0, 0};
+    std::vector<uint8_t> datagram;
     if (std::optional<std::string> name =
             NameForPlaceholder(address.address())) {
-      datagram.push_back(3);
-      datagram.push_back(static_cast<uint8_t>(name->size()));
-      datagram.insert(datagram.end(), name->begin(), name->end());
+      datagram = net::Socks5UdpHeader(*name, address.port());
       named_.try_emplace(address);
     } else {
-      AppendAddress(datagram, address.address());
+      datagram = net::Socks5UdpHeader(address.address(), address.port());
     }
-    AppendPort(datagram, address.port());
     datagram.insert(datagram.end(), payload.begin(), payload.end());
     int size = static_cast<int>(datagram.size());
     Queue({base::MakeRefCounted<net::VectorIOBuffer>(std::move(datagram)),
@@ -576,7 +402,7 @@ void ProxiedUdpSocket::Pump() {
       continue;
     }
     if (next.relayed) {
-      next.to = relay_;
+      next.to = association_->relay();
     }
     int result = socket_->SendTo(
         next.data.get(), next.size, next.to,
@@ -614,7 +440,7 @@ int ProxiedUdpSocket::RecvFrom(net::IOBuffer* buf,
 
 int ProxiedUdpSocket::ReadDatagram() {
   while (true) {
-    size_t size = static_cast<size_t>(reader_len_) + kMaxHeader;
+    size_t size = static_cast<size_t>(reader_len_) + net::kSocks5MaxUdpHeader;
     if (!datagram_ || static_cast<size_t>(datagram_->size()) < size) {
       datagram_ = base::MakeRefCounted<net::IOBufferWithSize>(size);
     }
@@ -647,22 +473,16 @@ std::optional<int> ProxiedUdpSocket::Accept(int size) {
   base::span<const uint8_t> data =
       datagram_->first(static_cast<size_t>(size));
   net::IPEndPoint from;
-  if (state_ == State::kRelaying && datagram_from_ == relay_) {
-    // Only whole datagrams: no proxy fragments in practice.
-    if (data.size() < 5 || data[0] || data[1] || data[2]) {
+  if (state_ == State::kRelaying && datagram_from_ == association_->relay()) {
+    std::optional<net::Socks5UdpSource> source =
+        net::ParseSocks5UdpHeader(data);
+    if (!source) {
       return std::nullopt;
     }
-    size_t header = data[3] == 1 ? 10 : data[3] == 4 ? 22 : 7 + data[4];
-    if ((data[3] != 1 && data[3] != 3 && data[3] != 4) ||
-        data.size() < header) {
-      return std::nullopt;
-    }
-    net::IPAddress source =
-        data[3] == 3 ? PlaceholderForName(std::string(
-                           data.begin() + 5, data.begin() + 5 + data[4]))
-                     : net::IPAddress(data.subspan(4u, header - 6));
-    from = Answering(net::IPEndPoint(source, PortAt(data, header - 2)));
-    data = data.subspan(header);
+    from = Answering(net::IPEndPoint(
+        source->address ? *source->address : PlaceholderForName(source->name),
+        source->port));
+    data = data.subspan(source->header_size);
   } else if (datagram_from_.address().IsLoopback()) {
     from = net::IPEndPoint(local_.address(), datagram_from_.port());
   } else {
@@ -704,7 +524,8 @@ int ProxiedUdpSocket::GetLocalAddress(net::IPEndPoint* address) const {
 }
 
 void ProxiedUdpSocket::Close() {
-  control_.reset();
+  association_.reset();
+  state_ = State::kClosed;
   socket_->Close();
 }
 

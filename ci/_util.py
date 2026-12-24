@@ -96,13 +96,13 @@ BROWSER = configure(Browser(
         tests_dir=REPO_ROOT / "tests" / "playwright",
         # ci/pw_camouwolf_plugin.py reads ci/skiplist.yml from inside this
         # interpreter; tests/native counts processes with psutil and serves a
-        # fake BlueZ with dbus-fast.
-        requirements=("PyYAML>=6.0", "psutil>=5.9", "dbus-fast>=2"),
+        # fake BlueZ with dbus-fast and an HTTP/3 origin with aioquic.
+        requirements=("PyYAML>=6.0", "psutil>=5.9", "dbus-fast>=2", "aioquic>=1.2"),
         # No `playwright install chromium`: every launch names the binary under
         # test, and a stock Chromium on the runner is one more browser a broken
         # redirect could silently test instead. ffmpeg alone, for the video tests.
         playwright_install=("ffmpeg",),
-        required_modules=("yaml", "psutil", "dbus_fast", "orjson", "fpgen", "camouwolf"),
+        required_modules=("yaml", "psutil", "dbus_fast", "aioquic", "cryptography", "orjson", "fpgen", "camouwolf"),
         venv_hook=_install_driver,
     ),
     sundial_session=_sundial_session,
