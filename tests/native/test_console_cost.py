@@ -14,21 +14,25 @@ from playwright.sync_api import sync_playwright
 
 from _procs import options
 
-# The page's own script times 200 console.log calls of an object against the
-# same of a string, a small object as a detector logs and a large one. Each round
-# logs the string first and yields after, so nothing logged earlier is waiting.
+# The page's own script times 1000 console.log calls of an object against the
+# same of a string, a small object as a detector logs and a large one, over 40
+# rounds that alternate which goes first. A block of 200 lasted 2 ms, a few ticks
+# of performance.now(); the fastest block is the call's own cost, and the pause
+# before each lets the client take what was logged before it.
 PAGE = """<!doctype html><script>
 const big = Object.fromEntries(Array.from({length: 40}, (_, i) => ['key' + i, {value: i, list: [i, i + 1]}]));
-const block = (f) => { const t0 = performance.now(); for (let i = 0; i < 200; i++) f(i); return performance.now() - t0; };
-const median = (xs) => xs.sort((a, b) => a - b)[xs.length >> 1];
+const block = (f) => { const t0 = performance.now(); for (let i = 0; i < 1000; i++) f(i); return performance.now() - t0; };
+const quiet = () => new Promise((r) => setTimeout(r, 20));
 const ratio = async (object) => {
-  const objects = [], strings = [];
-  for (let n = 0; n < 15; n++) {
-    strings.push(block(() => console.log('cfp')));
-    objects.push(block(object));
-    await new Promise((r) => setTimeout(r, 0));
+  const objects = [], strings = [], string = () => console.log('cfp');
+  for (let n = 0; n < 40; n++) {
+    const [first, second] = n & 1 ? [[objects, object], [strings, string]] : [[strings, string], [objects, object]];
+    await quiet();
+    first[0].push(block(first[1]));
+    await quiet();
+    second[0].push(block(second[1]));
   }
-  return median(objects) / median(strings);
+  return Math.min(...objects) / Math.min(...strings);
 };
 (async () => { window.ratios = {small: await ratio((i) => console.log({i})), large: await ratio(() => console.log(big))}; })();
 </script>"""
