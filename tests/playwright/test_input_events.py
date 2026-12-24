@@ -1,29 +1,57 @@
 """Input that Playwright drives reaches the page as a person's input does.
 
-0038, 0039, 0040 and 0062 in docs/PATCHES.md.
+0038, 0039, 0040, 0062 and 0063 in docs/PATCHES.md.
 """
 
 from playwright.async_api import Page
 
-# Pixels a wheel tick scrolls in Chromium's native event builders, per OS.
-PIXELS_PER_TICK = {"Win32": 100, "MacIntel": 40}
-LINUX_PIXELS_PER_TICK = 120
+# What one wheel notch gives in Chromium's native event builders, per OS: the
+# pixels it scrolls, and the CSS pixels of mouse.wheel() that make one notch.
+NOTCH = {"Win32": (100, 100), "MacIntel": (40, 40)}
+LINUX_NOTCH = (120, 100)
+
+# Tall enough that no case here meets Chromium's clamp of one wheel event to the
+# scroller's visible height.
+WHEEL_LOG = """
+    <div id="s" style="width: 300px; height: 600px; overflow: auto">
+      <div style="width: 3000px; height: 3000px"></div>
+    </div>
+    <script>
+      window.log = [];
+      const s = document.getElementById('s');
+      s.addEventListener('wheel', e => log.push(['wheel', e.deltaY, e.wheelDeltaY, e.deltaMode]));
+      s.addEventListener('scrollend', () => log.push(['scrollend', s.scrollTop]));
+    </script>
+"""
 
 
-async def test_wheel_delta_counts_the_claimed_os_ticks(page: Page) -> None:
-    await page.set_content('<div style="width: 5000px; height: 5000px"></div>')
-    await page.evaluate(
-        """() => addEventListener('wheel', e => {
-            window.lastWheel = {deltaY: e.deltaY, wheelDeltaY: e.wheelDeltaY};
-        })"""
-    )
-    await page.mouse.move(50, 60)
-    await page.mouse.wheel(0, 300)
-    await page.wait_for_function("window.lastWheel")
-    got = await page.evaluate("window.lastWheel")
+async def test_a_wheel_call_is_one_notched_event(page: Page) -> None:
+    await page.set_content(WHEEL_LOG)
     platform = await page.evaluate("navigator.platform")
-    per_tick = PIXELS_PER_TICK.get(platform, LINUX_PIXELS_PER_TICK)
-    assert got == {"deltaY": 300, "wheelDeltaY": -300 * 120 // per_tick}
+    pixels, css = NOTCH.get(platform, LINUX_NOTCH)
+    await page.mouse.move(100, 100)
+    await page.mouse.wheel(0, 3 * css)
+    await page.wait_for_function("log.some(e => e[0] === 'scrollend')")
+    assert await page.evaluate("log") == [
+        ["wheel", 3 * pixels, -360, 0],
+        ["scrollend", 3 * pixels],
+    ]
+
+
+async def test_wheel_notches_in_a_row_are_one_scroll(page: Page) -> None:
+    # A native wheel latches: notches in a row scroll as one gesture, with one scrollend.
+    await page.set_content(WHEEL_LOG)
+    platform = await page.evaluate("navigator.platform")
+    pixels, css = NOTCH.get(platform, LINUX_NOTCH)
+    await page.mouse.move(100, 100)
+    await page.mouse.wheel(0, css)
+    await page.mouse.wheel(0, css)
+    await page.wait_for_function("log.some(e => e[0] === 'scrollend')")
+    assert await page.evaluate("log") == [
+        ["wheel", pixels, -120, 0],
+        ["wheel", pixels, -120, 0],
+        ["scrollend", 2 * pixels],
+    ]
 
 
 async def test_a_drag_holds_the_left_button(page: Page) -> None:
@@ -144,3 +172,70 @@ async def test_a_page_that_refuses_the_paste_keeps_its_text(page: Page) -> None:
         mac, [["paste", ["text/plain"], "typed"]]
     )
     assert await page.input_value("textarea") == ""
+
+
+KEY_LOG = """
+    <input>
+    <script>
+      window.log = [];
+      for (const type of ['keydown', 'keypress', 'keyup'])
+        addEventListener(type, e => log.push([type, e.key, e.shiftKey]), true);
+    </script>
+"""
+
+
+async def test_a_shifted_character_holds_shift(page: Page) -> None:
+    await page.set_content(KEY_LOG)
+    await page.focus("input")
+    await page.keyboard.type("A!")
+    assert await page.evaluate("log") == [
+        ["keydown", "Shift", True],
+        ["keydown", "A", True],
+        ["keypress", "A", True],
+        ["keyup", "A", True],
+        ["keyup", "Shift", False],
+        ["keydown", "Shift", True],
+        ["keydown", "!", True],
+        ["keypress", "!", True],
+        ["keyup", "!", True],
+        ["keyup", "Shift", False],
+    ]
+    assert await page.input_value("input") == "A!"
+
+
+async def test_a_shift_the_client_holds_is_the_only_one(page: Page) -> None:
+    await page.set_content(KEY_LOG)
+    await page.focus("input")
+    await page.keyboard.down("Shift")
+    await page.keyboard.press("A")
+    await page.keyboard.up("Shift")
+    assert await page.evaluate("log") == [
+        ["keydown", "Shift", True],
+        ["keydown", "A", True],
+        ["keypress", "A", True],
+        ["keyup", "A", True],
+        ["keyup", "Shift", False],
+    ]
+
+
+async def test_the_pointer_is_on_a_device_pixel_and_stays_there(page: Page) -> None:
+    await page.set_content(
+        """<script>
+          window.log = [];
+          for (const type of ['pointermove', 'mousemove'])
+            addEventListener(type, e => log.push([type, e.clientX, e.clientY]));
+        </script>"""
+    )
+    assert await page.evaluate("devicePixelRatio") == 1
+    await page.mouse.move(10.6, 20.4)
+    await page.mouse.move(10.2, 20.9)
+    await page.mouse.move(11.5, 20.5)
+    # A macOS mouse reports the pixel it is on again; Windows and Linux ones do not.
+    repeat = await page.evaluate("navigator.platform") == "MacIntel"
+    assert await page.evaluate("log") == [
+        ["pointermove", 10, 20],
+        ["mousemove", 10, 20],
+        *([["pointermove", 10, 20], ["mousemove", 10, 20]] if repeat else []),
+        ["pointermove", 11, 20],
+        ["mousemove", 11, 20],
+    ]

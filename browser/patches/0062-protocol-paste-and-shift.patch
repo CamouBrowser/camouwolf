@@ -1,19 +1,19 @@
 diff --git a/content/browser/devtools/protocol/input_handler.cc b/content/browser/devtools/protocol/input_handler.cc
 --- a/content/browser/devtools/protocol/input_handler.cc
 +++ b/content/browser/devtools/protocol/input_handler.cc
-@@ -7,6 +7,7 @@
- #include <stddef.h>
- 
+@@ -9,6 +9,8 @@
  #include <cmath>
-+#include <numbers>
  #include <limits>
  #include <memory>
++#include <numbers>
++#include <string_view>
  #include <tuple>
-@@ -21,6 +22,8 @@
+ #include <utility>
+ #include <vector>
+@@ -21,6 +23,7 @@
  #include "base/memory/raw_ptr.h"
  #include "base/strings/string_split.h"
  #include "base/strings/stringprintf.h"
-+#include "base/camouwolf_config.h"  // CAMOUWOLF
 +#include "base/rand_util.h"
  #include "base/strings/utf_string_conversions.h"
  #include "base/task/single_thread_task_runner.h"
@@ -114,7 +114,108 @@ diff --git a/content/browser/devtools/protocol/input_handler.cc b/content/browse
  }
  
  }  // namespace
-@@ -1306,6 +1390,16 @@
+@@ -1193,6 +1277,44 @@
+   return Response::Success();
+ }
+ 
++namespace {
++
++// CAMOUWOLF: a person holds Shift for a shifted character, so a key a US
++// keyboard types with Shift (press("A"), or a "!" type() sends) gets Shift
++// around it when the client holds none. Shift leads the key and trails its
++// release as the paste's modifier does (CamouwolfPasteStep).
++bool CamouwolfNeedsShift(const input::NativeWebKeyboardEvent& event) {
++  if (event.GetModifiers() & blink::WebInputEvent::kShiftKey ||
++      !base::CamouwolfConfig::Get().GetString("navigator.platform")) {
++    return false;
++  }
++  const ui::DomKey key = ui::DomKey(event.dom_key);
++  if (!key.IsCharacter()) {
++    return false;
++  }
++  const char32_t c = key.ToCharacter();
++  return (c >= 'A' && c <= 'Z') ||
++         std::u32string_view(U"~!@#$%^&*()_+{}|:\"<>?").find(c) !=
++             std::u32string_view::npos;
++}
++
++input::NativeWebKeyboardEvent CamouwolfShiftKey(
++    blink::WebInputEvent::Type type) {
++  int modifiers =
++      blink::WebInputEvent::kFromDebugger | blink::WebInputEvent::kIsLeft;
++  if (type != blink::WebInputEvent::Type::kKeyUp) {
++    modifiers |= blink::WebInputEvent::kShiftKey;
++  }
++  input::NativeWebKeyboardEvent event(type, modifiers, base::TimeTicks::Now());
++  event.windows_key_code = ui::VKEY_SHIFT;
++  event.dom_code = static_cast<int>(ui::DomCode::SHIFT_LEFT);
++  event.dom_key = static_cast<int>(ui::DomKey::SHIFT);
++  event.skip_if_unhandled = true;
++  return event;
++}
++
++}  // namespace
++
+ void InputHandler::DispatchKeyEvent(
+     const std::string& type,
+     std::optional<int> modifiers,
+@@ -1284,6 +1406,55 @@
+   else
+     event.skip_if_unhandled = true;
+ 
++  // CAMOUWOLF: Shift goes down before a shifted key and up after it
++  // (CamouwolfNeedsShift); the key carries it, as it would.
++  using Type = blink::WebInputEvent::Type;
++  const bool shift_down = web_event_type != Type::kKeyUp &&
++                          web_event_type != Type::kChar &&
++                          !camouwolf_shifted_code_ && CamouwolfNeedsShift(event);
++  const bool shift_up = web_event_type == Type::kKeyUp &&
++                        camouwolf_shifted_code_ == event.dom_code;
++  if (shift_down || shift_up) {
++    event.SetModifiers(event.GetModifiers() | blink::WebInputEvent::kShiftKey);
++    auto send = base::BindOnce(
++        [](base::WeakPtr<InputHandler> self,
++           base::WeakPtr<RenderWidgetHostImpl> host,
++           input::NativeWebKeyboardEvent event,
++           std::unique_ptr<Array<std::string>> commands,
++           std::unique_ptr<DispatchKeyEventCallback> callback) {
++          if (!self || !host) {
++            callback->sendFailure(Response::InternalError());
++            return;
++          }
++          self->EnsureInjector(host.get())
++              ->InjectKeyboardEvent(event, std::move(commands),
++                                    std::move(callback));
++        },
++        weak_factory_.GetWeakPtr(), widget_host->GetWeakPtr());
++    if (shift_down) {
++      camouwolf_shifted_code_ = event.dom_code;
++      widget_host->Focus();
++      widget_host->ForwardKeyboardEventWithCommands(
++          CamouwolfShiftKey(Type::kRawKeyDown), ui::LatencyInfo(), {});
++      base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
++          FROM_HERE,
++          base::BindOnce(std::move(send), event, std::move(commands),
++                         std::move(callback)),
++          CamouwolfHumanDelay(62.5, 16, 35));
++    } else {
++      camouwolf_shifted_code_.reset();
++      widget_host->ForwardKeyboardEventWithCommands(event, ui::LatencyInfo(),
++                                                    {});
++      base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
++          FROM_HERE,
++          base::BindOnce(std::move(send), CamouwolfShiftKey(Type::kKeyUp),
++                         std::unique_ptr<Array<std::string>>(),
++                         std::move(callback)),
++          CamouwolfHumanDelay(42.5, 13, 20));
++    }
++    return;
++  }
++
+   EnsureInjector(widget_host)
+       ->InjectKeyboardEvent(event, std::move(commands), std::move(callback));
+ }
+@@ -1306,6 +1477,16 @@
  
    base::OnceClosure closure =
        base::BindOnce(&InsertTextCallback::sendSuccess, std::move(callback));
@@ -131,6 +232,18 @@ diff --git a/content/browser/devtools/protocol/input_handler.cc b/content/browse
  
    widget_host->Focus();
    widget_host->GetWidgetInputHandler()->ImeCommitText(
+diff --git a/content/browser/devtools/protocol/input_handler.h b/content/browser/devtools/protocol/input_handler.h
+--- a/content/browser/devtools/protocol/input_handler.h
++++ b/content/browser/devtools/protocol/input_handler.h
+@@ -355,6 +355,8 @@
+   base::flat_set<std::unique_ptr<InputInjector>, base::UniquePtrComparator>
+       injectors_;
+   int last_id_ = 0;
++  // CAMOUWOLF: the key a Shift went down for (CamouwolfNeedsShift).
++  std::optional<int> camouwolf_shifted_code_;
+   bool ignore_input_events_ = false;
+   std::optional<content::WebContents::ScopedIgnoreInputEvents>
+       scoped_ignore_input_events_;
 diff --git a/third_party/blink/renderer/core/clipboard/system_clipboard.cc b/third_party/blink/renderer/core/clipboard/system_clipboard.cc
 --- a/third_party/blink/renderer/core/clipboard/system_clipboard.cc
 +++ b/third_party/blink/renderer/core/clipboard/system_clipboard.cc

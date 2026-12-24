@@ -689,7 +689,10 @@ Playwright driving this build under Xvfb, against the same input from the X
 server (XTest) and against what Chromium's native event builders produce on
 each OS:
 
-- **Text.** `fill()` and `insert_text()` are pasted (0062).
+- **Text.** `fill()` and `insert_text()` are pasted, and a shifted character
+  holds Shift (0062).
+- **Points.** A mouse event lands on a device pixel, and a Windows or Linux
+  identity drops a move to the pixel the pointer is on (0063).
 - **Coalescing.** The renderer coalesces protocol mouse moves exactly as it
   coalesces native ones: moves sent faster than frames arrive as one
   `pointermove` whose `getCoalescedEvents()` holds them all (up to 52 per frame
@@ -701,9 +704,8 @@ each OS:
   match. On X11 an event's `timeStamp` carries the X server's millisecond time,
   so every event shares one sub-millisecond fraction; protocol events do not.
   That matters only to a Linux identity and is not changed.
-- **Wheel units.** A Windows or Linux mouse wheel scrolls by pixels and
-  animates; a protocol wheel event is precise and jumps, like a touchpad. Only
-  the scroll's timing shows it; 0038 matches the values a page reads.
+- **Wheel units.** A protocol wheel event is one notched-mouse event of the
+  claimed OS, not precise, latched with the notches before it (0038).
 - **Drag source events.** Blink fires `drag` before each `dragover` for a
   protocol drag as for a native one; Playwright sends a single move.
 - **Pointer lock.** Headed, a locked pointer reports `movementX`/`movementY`
@@ -958,14 +960,21 @@ difference. Regression test: `tests/native/test_canvas_readback.py`.
 
 ### 0038 — protocol wheel ticks
 
-`content/browser/devtools/protocol/input_handler.cc`. A protocol wheel event
-(`Input.dispatchMouseEvent`, what `mouse.wheel` sends) is one tick whatever its
-delta, so `wheelDelta` was ±120 against any `deltaY`. Native builders count a
-tick per notch: Windows scrolls 100 px a notch, so `wheelDelta` is 1.2 times
-`deltaY`; Linux (Aura) counts a tick per 120 px, and macOS per 40 px
-(`kScrollbarPixelsPerCocoaTick`). Keyed on `navigator.platform`, as 0029 is,
-the tick count is the delta in those pixels. A launch with no config keeps
-upstream's.
+`content/browser/devtools/protocol/input_handler.cc`. A mouse wheel turns in
+notches, and a protocol wheel event (`Input.dispatchMouseEvent`, what
+`mouse.wheel` sends) is now one notched-mouse event of the claimed OS, as in
+Camoucat. 100 CSS px of the request is a notch (40 on macOS, a line), rounded to
+the nearest and at least one on an axis that moves. A notch gives what that OS's
+native builder gives: `deltaY` 100 on Windows (`web_input_event_builders_win.cc`),
+40 on macOS (`kScrollbarPixelsPerCocoaTick`) and 120 on Linux (Aura's
+`kWheelDelta`), with `wheelDeltaY` -120 a notch on each. Upstream sent the exact
+pixels as a precise, touchpad-like delta that jumped, with one tick a call
+whatever its size. The event is now not precise, so the page scrolls as for a
+wheel, and it goes through the view, which latches notches in a row into one
+scroll with one `scrollend`, as for a native wheel. Measured against stock
+Chromium turning an X11 wheel two notches: two `wheel` events of `deltaY` 120,
+one `scrollend`, 240 px. A launch with no config keeps upstream's event.
+`tests/playwright/test_input_events.py`.
 
 ### 0039 — protocol drag buttons
 
@@ -1293,7 +1302,7 @@ call costs what it does. The launcher claims `hybridTransport` off, because Web
 Bluetooth answers as a machine with no adapter (0019).
 `tests/native/test_webauthn_capabilities.py`.
 
-### 0062 — protocol text is pasted
+### 0062 — protocol text is pasted, shifted keys hold Shift
 
 `content/browser/devtools/protocol/input_handler.cc`,
 `third_party/blink/renderer/core/clipboard/system_clipboard.cc`,
@@ -1304,8 +1313,30 @@ no key at all, which no person produces. A person enters a whole string by
 pasting it, so, as in Camoucat, the text is pasted: Ctrl+V (Cmd+V for a
 `MacIntel` identity) goes down, the page's own paste runs, firing `paste` with
 the text as `text/plain` and then `insertFromPaste`, and the shortcut comes up.
-The modifier's lead, V's hold and the release's trail are drawn from a person's
-(Dhakal et al., CHI 2018). The paste reads a clipboard that holds only the text;
-the system clipboard is neither read nor written, and a page that cancels the
-`paste` keeps its text, as it would. A launch with no config keeps upstream's
-composition. `tests/playwright/test_input_events.py`.
+The paste reads a clipboard that holds only the text; the system clipboard is
+neither read nor written, and a page that cancels the `paste` keeps its text,
+as it would.
+
+A person holds Shift for a shifted character, and Playwright sends `A` or `!`
+alone. A key a US keyboard types with Shift now gets Shift around it when the
+client holds none: Shift goes down, the key comes with `shiftKey`, and Shift
+comes up after its release. A client that holds Shift itself, as a humanizing
+driver does, gets no second one.
+
+The modifier's lead, V's hold and the release's trail are drawn from a
+person's (Dhakal et al., CHI 2018), the figures Camoucat uses; they are one
+command's own events and never pace one command against the next. A launch
+with no config keeps upstream's keys. `tests/playwright/test_input_events.py`.
+
+### 0063 — protocol mouse points are device pixels
+
+`content/browser/devtools/protocol/input_handler.cc`. A mouse moves in device
+pixels, and Playwright aims at an element's fractional centre (`clientX`
+76.01 against a mouse's 76). A protocol mouse event's point is now the device
+pixel the client's point falls in: whole CSS pixels at a scale of 1, a
+fraction of one above it. A Windows or Linux mouse never reports the pixel it
+is on again, and Playwright's click moves again to where its hover left the
+pointer, which gave the page a `pointermove` with no movement. Under a Windows
+or Linux identity a move to the pixel the pointer is on is dropped; a macOS
+mouse repeats positions, so a macOS identity sends it, as in Camoucat.
+`tests/playwright/test_input_events.py`.

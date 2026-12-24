@@ -268,6 +268,7 @@ content/browser/devtools/protocol/page_handler.cc
 third_party/blink/renderer/modules/credentialmanagement/public_key_credential.cc
 
 # --- protocol text is pasted ---------------------------------------------------
+content/browser/devtools/protocol/input_handler.h
 third_party/blink/renderer/core/clipboard/system_clipboard.cc
 third_party/blink/renderer/core/clipboard/system_clipboard.h
 third_party/blink/renderer/core/frame/web_local_frame_impl.cc
