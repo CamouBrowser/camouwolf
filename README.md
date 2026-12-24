@@ -29,7 +29,7 @@ part of Camouwolf Pro.
 
 ```bash
 pip install -U "camouwolf[geoip]"    # or: npm install camouwolf
-camouwolf fetch                      # the browser, the fpgen model, GeoIP, uBlock Origin Lite
+camouwolf fetch                      # the browser, GeoIP, uBlock Origin Lite
 ```
 
 ```python
@@ -63,8 +63,8 @@ fingerprint in its own right.
 | Screen, window and device pixel ratio | The drawn device's display, in JS, CSS media queries and layout | `0004`, `0025` |
 | Languages, `Intl` and the default locale | The identity's, matching `Accept-Language` | `0005`, `0026` |
 | Timezone | The identity's, or the proxy exit's with `geoip=True` | `0006` |
-| WebGL and WebGPU | One GPU fpgen recorded for Chrome on that OS, with its parameters, extensions and adapter | `0007`, `0008` |
-| Canvas readback | The host's pixels when the identity is on the host's OS, which claims the host's GPU where fpgen recorded it; Brave's per-site farbling on another OS (`canvas_noise` overrides) | `0037`, `0047` |
+| WebGL and WebGPU | One GPU BrowserForge recorded for Chrome on that OS, with its parameters, extensions and adapter | `0007`, `0008` |
+| Canvas readback | The host's pixels when the identity is on the host's OS, which claims the host's GPU where BrowserForge recorded it; Brave's per-site farbling on another OS (`canvas_noise` overrides) | `0037`, `0047` |
 | Audio device | The output device's sample rate, latency and channels | `0027` |
 | Fonts | The claimed OS's fonts, a per-identity subset, and its `system-ui` font | `0021`, `0022` |
 | Speech voices | The claimed OS's voices, which speak at a real engine's pace | `0012`, `0032` |

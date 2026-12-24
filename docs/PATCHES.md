@@ -807,7 +807,7 @@ property of the OS and the GPU. A Linux build answers for the host on every one
 of these surfaces, so a Windows or macOS identity would describe a machine with
 no HEVC, no AAC encoder and no hardware codecs.
 
-The launcher takes the answers from the same fpgen record as the GPU, so the
+The launcher takes the answers from the same BrowserForge record as the GPU, so the
 codecs belong to the card that `webgl` and `webgpu` name:
 
 - **`media:platformDecoders`** — codecs the record decodes with
@@ -1011,7 +1011,7 @@ noise stack up, so `toDataURL` and `toBlob` farble a copy
 
 The launcher sets the key only when the identity is on another OS than the
 host (`no-readback-noise` in `ci/tribal-rules.yml`). On the host's OS it claims
-the host's GPU where fpgen recorded it and leaves the canvas unfarbled either
+the host's GPU where BrowserForge recorded it and leaves the canvas unfarbled either
 way: a farbled canvas is a tell a page finds without any database.
 
 ### 0048 — another CPU's arithmetic in Skia and Opus (`cpu:identity`)

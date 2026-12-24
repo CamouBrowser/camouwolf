@@ -37,7 +37,7 @@ drifting copies is detectable.
   answer, and in an anti-detect browser a silent wrong answer is a fingerprint.
 - **Check real data before inventing a value.** Every spoofed value must be
   something a real device reports. Take it from the recorded distributions
-  (fpgen, the launcher in camoucore), not from memory.
+  (BrowserForge, the launcher in camoucore), not from memory.
 - **Every config key has three ends**: a patch that reads it, an entry in
   `browser/settings/properties.json`, and a launcher that writes it. A key
   missing one end fails silently; `python3 scripts/check-config-keys.py` checks
