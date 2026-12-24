@@ -11,6 +11,7 @@ from __future__ import annotations
 import difflib
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import types
@@ -696,3 +697,111 @@ def test_the_checked_in_tree_holds_no_driver_code():
     tracked = subprocess.run(["git", "ls-files"], cwd=REPO_ROOT, check=True,
                              capture_output=True, text=True).stdout.splitlines()
     assert violations(tracked) == []
+
+
+# ------------------------------------------------------- what a build is made of
+
+
+def _git(repo: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+
+def test_a_build_key_moves_with_the_build_inputs_and_nothing_else(tmp_path: Path) -> None:
+    from ci import build_inputs
+
+    for rel in ("browser/patches/0001-x.patch", "tests/native/test_x.py", "ci/skiplist.yml", "ci/driver-ref"):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("one\n")
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "add", ".")
+    first = build_inputs.key(tmp_path)
+    for rel in ("tests/native/test_x.py", "ci/skiplist.yml", "ci/driver-ref"):
+        (tmp_path / rel).write_text("two\n")
+    _git(tmp_path, "add", ".")
+    assert build_inputs.key(tmp_path) == first
+    (tmp_path / "browser/patches/0001-x.patch").write_text("two\n")
+    _git(tmp_path, "add", ".")
+    assert build_inputs.key(tmp_path) != first
+
+
+def test_the_build_stages_read_only_what_the_build_key_covers() -> None:
+    import ast
+
+    from ci import build_inputs
+
+    # The stages build-stage runs, and every ci module they load. An import
+    # inside a function is a hook the build does not call (_util's driver).
+    seen, todo = set(), ["run_prepare", "run_build", "build_inputs"]
+    while todo:
+        name = todo.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        for node in ast.parse((REPO_ROOT / "ci" / f"{name}.py").read_text()).body:
+            if isinstance(node, ast.ImportFrom) and node.level == 1:
+                todo.extend([node.module] if node.module else [a.name for a in node.names])
+    covered = {line.split("\t", 1)[1] for line in build_inputs.tracked()}
+    missing = sorted(f"ci/{name}.py" for name in seen if f"ci/{name}.py" not in covered)
+    assert not missing, f"the build reads {missing}, which ci/build_inputs.py INPUTS leaves out"
+    for script in re.findall(r"python3 ci/([a-z_]+)\.py", (REPO_ROOT / ".github/actions/build-stage/action.yml").read_text()):
+        assert f"ci/{script}.py" in covered
+
+
+def test_a_seeded_build_dates_only_what_changed_since_the_seed(tmp_path: Path) -> None:
+    from ci import build_inputs
+
+    src, out = tmp_path / "src", tmp_path / "src" / "out" / "Camouwolf"
+    out.mkdir(parents=True)
+    files = {"base/camouwolf_config.h": "a", "third_party/blink/x.cc": "b", "chrome/app/theme/logo.png": "c"}
+    for rel, text in files.items():
+        (src / rel).parent.mkdir(parents=True, exist_ok=True)
+        (src / rel).write_text(text)
+    (src / ".camouwolf-patched-files").write_text("third_party/blink/x.cc\n")
+    (src / ".camouwolf-installed-files").write_text("base/camouwolf_config.h\nchrome/app/theme/logo.png\n")
+    build_inputs.record(src, out)
+
+    # The next run's series changes one patched file and installs one more.
+    (src / "third_party/blink/x.cc").write_text("b2")
+    (src / "base/new.h").write_text("d")
+    (src / ".camouwolf-installed-files").write_text("base/camouwolf_config.h\nchrome/app/theme/logo.png\nbase/new.h\n")
+    old = 946684800  # build-stage's one old time
+    for rel in [*files, "base/new.h"]:
+        os.utime(src / rel, (old, old))
+
+    dated = build_inputs.touch(src, out, seeded=True)
+    assert dated == ["base/new.h", "third_party/blink/x.cc"]
+    when = (src / "base/new.h").stat().st_mtime
+    assert when > old and (src / "base/camouwolf_config.h").stat().st_mtime == old
+
+    # A later job of the chain syncs afresh and dates the same files alike.
+    for rel in dated:
+        os.utime(src / rel, (old, old))
+    assert build_inputs.touch(src, out) == dated
+    assert (src / "third_party/blink/x.cc").stat().st_mtime == when
+
+    # Once the build finishes, out/ describes this run's source and is no seed.
+    build_inputs.record(src, out)
+    assert build_inputs.touch(src, out) == []
+
+
+def test_an_unseeded_chain_dates_nothing(tmp_path: Path) -> None:
+    from ci import build_inputs
+
+    src, out = tmp_path, tmp_path / "out" / "Camouwolf"
+    out.mkdir(parents=True)
+    (src / "x.cc").write_text("a")
+    (src / ".camouwolf-patched-files").write_text("x.cc\n")
+    # Stage 2 of a cold build: out/ is this run's own, with no manifest yet.
+    assert build_inputs.touch(src, out) == []
+
+
+def test_a_published_build_is_compiled_by_the_run_that_publishes_it() -> None:
+    workflows = REPO_ROOT / ".github" / "workflows"
+    tests = yaml.safe_load((workflows / "tests.yml").read_text())
+    release = yaml.safe_load((workflows / "release.yml").read_text())
+    assert tests["jobs"]["build"]["with"]["reuse"] == "${{ !inputs.publish }}"
+    assert release["jobs"]["tests"]["with"]["publish"] == "${{ inputs.browser }}"
+    assert "reuse" not in release["jobs"]["build-browser"]["with"]
+    build = yaml.safe_load((workflows / "build-browser.yml").read_text())
+    # yaml reads the `on:` key as True.
+    assert build[True]["workflow_call"]["inputs"]["reuse"]["default"] is False
