@@ -82,6 +82,35 @@ async def leave_during_text(page: Page, n: int) -> None:
         assert await page.input_value("textarea") == "after"
 
 
+KEYS = """() => {
+  window.keys = [];
+  for (const type of ['keydown', 'keyup'])
+    addEventListener(type, (e) => keys.push([type, e.key, e.shiftKey]), true);
+  document.querySelector('textarea').focus();
+}"""
+
+
+async def leave_with_a_shifted_key_down(page: Page, n: int) -> None:
+    # The page goes in the wait between the Shift and its key, and the key's own
+    # release comes to the next page, or never comes. That page is owed no
+    # release of a Shift it never saw, and its own shifted keys still get one.
+    await page.goto("https://one.test/")
+    await page.focus("textarea")
+    down = asyncio.ensure_future(page.keyboard.down("A"))
+    await asyncio.sleep(n % 6 * 0.01)
+    await page.goto("https://two.test/")
+    await down
+    await page.evaluate(KEYS)
+    if n % 2:
+        await page.keyboard.up("A")
+        released = await page.evaluate("keys.splice(0)")
+        assert released == [["keyup", "A", False]], released
+    await page.keyboard.press("B")
+    pressed = await page.evaluate("keys")
+    assert pressed == [["keydown", "Shift", True], ["keydown", "B", True],
+                       ["keyup", "B", True], ["keyup", "Shift", False]], pressed
+
+
 async def drive(binary: Path, step: Callable[[Page, int], Awaitable[None]]) -> None:
     async def serve(route) -> None:
         host = route.request.url.split("/")[2]
@@ -110,7 +139,7 @@ async def drive(binary: Path, step: Callable[[Page, int], Awaitable[None]]) -> N
 @pytest.mark.parametrize(
     "step",
     [close_during_a_click, close_during_moves_and_held_commands, leave_during_moves, remove_the_frame_under_moves,
-     leave_during_text],
+     leave_during_text, leave_with_a_shifted_key_down],
     ids=lambda s: s.__name__,
 )
 def test_a_page_that_goes_during_input_leaves_the_browser_working(binary: Path, step) -> None:  # noqa: ANN001

@@ -276,12 +276,14 @@ diff --git a/content/browser/devtools/protocol/input_handler.cc b/content/browse
    base::OnceClosure closure =
        base::BindOnce(&InsertTextCallback::sendSuccess, std::move(callback));
  
-@@ -2372,6 +2586,11 @@
+@@ -2372,6 +2586,13 @@
  void InputHandler::ClearInputState() {
    while (!injectors_.empty())
      (*injectors_.begin())->Cleanup();
-+  // CAMOUWOLF: input still in its timed steps is over as well.
++  // CAMOUWOLF: input still in its timed steps is over as well. The next page
++  // has seen no Shift go down, so it is owed no release.
 +  ++camouwolf_page_;
++  camouwolf_shifted_code_.reset();
 +  while (!camouwolf_pastes_.empty()) {
 +    CamouwolfPasted(camouwolf_pastes_.begin()->first);
 +  }
