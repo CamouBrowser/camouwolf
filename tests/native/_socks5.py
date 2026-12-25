@@ -15,6 +15,10 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 EXIT = "203.0.113.9"
 PROXIED_BODY = b"<!doctype html><title>through the proxy</title>"
+# Chrome's own background requests (the search engine's preconnect, its AI
+# eligibility check). It knows Google speaks QUIC without being told, so they
+# are relayed too, at any moment. Kept apart from what a test's pages send.
+BROWSERS_OWN = ("www.google.com", 443)
 
 
 class Internet:
@@ -71,6 +75,8 @@ class Relay(asyncio.DatagramProtocol):
         else:
             host, rest = data[5:5 + data[4]].decode(), data[5 + data[4]:]
         port, payload = struct.unpack("!H", rest[:2])[0], rest[2:]
+        if (host, port) == BROWSERS_OWN:
+            return
         self.proxy.destinations.append((data[3], host, port))
         self.sizes.append(len(payload))
         if self.proxy.udp == "drop":
@@ -99,10 +105,15 @@ class Socks5Proxy:
         self.credentials = credentials
         self.logins: List[Tuple[bytes, bytes]] = []
         self.commands: List[int] = []  # CONNECT (1) and UDP ASSOCIATE (3) past authentication
-        self.destinations: List[Tuple[int, str, int]] = []  # (atyp, host, port) relayed
+        self.destinations: List[Tuple[int, str, int]] = []  # (atyp, host, port) relayed, BROWSERS_OWN left out
         self.connects: List[Tuple[str, int]] = []
-        self.relays: List[Relay] = []
+        self.opened: List[Relay] = []  # every association's, the browser's own included
         self.associations = 0
+
+    @property
+    def relays(self) -> List[Relay]:
+        """The relays a test's pages sent datagrams to."""
+        return [relay for relay in self.opened if relay.sizes]
 
     async def start(self) -> str:
         self.server = await asyncio.start_server(self.serve, "127.0.0.1", 0)
@@ -158,7 +169,7 @@ class Socks5Proxy:
             self.associations += 1
             _, relay = await asyncio.get_running_loop().create_datagram_endpoint(
                 lambda: Relay(self, public), local_addr=("127.0.0.1", 0))
-            self.relays.append(relay)
+            self.opened.append(relay)
             self.controls.append(writer)
             port = relay.transport.get_extra_info("sockname")[1]
             writer.write(b"\x05\x00\x00\x01" + socket.inet_aton("127.0.0.1") + struct.pack("!H", port))

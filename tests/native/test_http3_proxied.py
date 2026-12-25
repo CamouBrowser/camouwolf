@@ -242,7 +242,7 @@ def test_behind_socks5_http3_goes_through_the_relay(binary: Path, world: World) 
     # Each connection has a relay of its own, as it has a socket of its own
     # without a proxy.
     clients = [*world.one.quic_clients, *world.two.quic_clients]
-    assert len(clients) == len(set(clients)) == proxy.associations and {ip for ip, _ in clients} == {EXIT}, clients
+    assert len(clients) == len(set(clients)) == len(proxy.relays) and {ip for ip, _ in clients} == {EXIT}, clients
     # The origin's name goes to the proxy as a name, and the address its answers
     # came from is used from then on.
     assert proxy.destinations[0] == (3, ONE, 443), proxy.destinations[:3]
