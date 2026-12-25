@@ -292,6 +292,25 @@ def test_the_launchers_wait_for_a_browser_release_that_failed() -> None:
         assert "!inputs.browser" in skip, gate
 
 
+def test_every_browser_release_declares_its_interface(tmp_path) -> None:
+    import yaml
+
+    # The launchers read the interface at install, and record a release that
+    # declares none as interface 1: such a build got no proxy:httpCredentials,
+    # and its proxy's 407 failed the page.
+    assert release.manifest("v1-2", "abc")["interface"] == release.browser_interface() >= 3
+    (tmp_path / "browser").mkdir()
+    (tmp_path / "browser" / "INTERFACE").write_text("# a comment\n3\n4\n")
+    with pytest.raises(ValueError, match="one integer"):
+        release.browser_interface(tmp_path)
+    steps = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "release.yml").read_text())["jobs"]["publish-browser"]["steps"]
+    runs = [step.get("run", "") for step in steps]
+    declare = next(i for i, run in enumerate(runs) if "ci.release manifest" in run and "artifacts/manifest.json" in run)
+    publish = next(i for i, run in enumerate(runs) if "gh release create" in run)
+    assert declare < publish
+    assert "python3 -m ci.release interface" in (REPO_ROOT / "scripts" / "release-camouwolf.sh").read_text()
+
+
 def test_archive_name_matches_the_packaging_script() -> None:
     script = (REPO_ROOT / "scripts" / "release-camouwolf.sh").read_text()
     assert 'ARCHIVE="${PREFIX}-${OS_SHORT}.${ARCH}.zip"' in script

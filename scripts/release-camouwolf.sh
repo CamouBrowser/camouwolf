@@ -136,7 +136,8 @@ cat > "$RES/version.json" <<JSON
   "milestone": ${milestone},
   "target": "${TARGET}",
   "arch": "${ARCH}",
-  "product": "${product:-chromium}"
+  "product": "${product:-chromium}",
+  "interface": $(cd "$ROOT" && python3 -m ci.release interface)
 }
 JSON
 
