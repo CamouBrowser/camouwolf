@@ -276,3 +276,13 @@ third_party/blink/renderer/core/frame/web_local_frame_impl.cc
 # --- protocol moves are coalesced ---------------------------------------------
 content/browser/devtools/devtools_session.cc
 content/browser/devtools/devtools_session.h
+# --- HTTP/3 through a SOCKS5 proxy --------------------------------------------
+net/BUILD.gn
+net/http/http_stream_factory_job.cc
+net/quic/quic_session_attempt.h
+net/quic/quic_session_attempt.cc
+net/quic/quic_session_pool.h
+net/quic/quic_session_pool.cc
+net/quic/quic_chromium_client_session.cc
+net/quic/dedicated_web_transport_http3_client.h
+net/quic/dedicated_web_transport_http3_client.cc

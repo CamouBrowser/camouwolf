@@ -275,3 +275,8 @@
 # once queued, so the page coalesces a client's moves as a real mouse's; the
 # session holds other commands until the page has it, as in Camoucat.
 0064-protocol-move-coalescing.patch
+# --- HTTP/3 through a SOCKS5 proxy --------------------------------------------
+# Behind a SOCKS5 proxy every request went over TCP, where Chrome at the exit
+# speaks HTTP/3. QUIC and WebTransport now go through the proxy's UDP ASSOCIATE
+# relay, on code shared with 0031.
+0065-http3-socks5-udp.patch

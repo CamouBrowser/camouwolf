@@ -25,7 +25,6 @@ import json
 import re
 import socket
 import struct
-import threading
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
@@ -35,16 +34,15 @@ from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import sync_playwright
 
 from _procs import browser_processes, options
+from _socks5 import EXIT, PROXIED_BODY, Internet, Socks5Proxy, run, running_loop
 
-EXIT = "203.0.113.9"
 STUN_ADDR = ("198.51.100.1", 3478)
 STUN_NAME = "stun.relay.test"
 MAPPED_IP = "198.51.100.20"
 COOKIE = 0x2112A442
 PAGE = "https://webrtc.test/"
-# What the proxy serves for a page fetched through it.
+# The proxy answers this one itself.
 PROXIED_PAGE = "http://exit.test/"
-PROXIED_BODY = b"<!doctype html><title>through the proxy</title>"
 CREDENTIALS = (b"user", "pass wörd".encode())
 MEDIA = ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"]
 
@@ -100,17 +98,6 @@ def host_addresses() -> Set[str]:
     return found
 
 
-class Internet:
-    """The network behind the proxy: datagrams between registered addresses."""
-
-    def __init__(self) -> None:
-        self.hosts: Dict[Tuple[str, int], Any] = {}
-
-    def send(self, payload: bytes, src: Tuple[str, int], dst: Tuple[str, int]) -> None:
-        if dst in self.hosts:
-            self.hosts[dst](payload, src)
-
-
 class Stun:
     """Answers Binding requests with the source it saw. `mapped` overrides the
     address, for one on this machine that sees its clients across a NAT."""
@@ -141,124 +128,15 @@ class LocalStun(Stun, asyncio.DatagramProtocol):
             self.transport.sendto(response, addr)
 
 
-class Relay(asyncio.DatagramProtocol):
-    """One association: its socket here, and the exit address on the internet."""
-
-    def __init__(self, proxy: "Socks5Proxy", public: Tuple[str, int]) -> None:
-        self.proxy, self.public = proxy, public
-        self.client: Optional[Tuple[str, int]] = None
-        proxy.net.hosts[public] = self.to_client
-
-    def connection_made(self, transport: Any) -> None:
-        self.transport = transport
-
-    def datagram_received(self, data: bytes, addr: Tuple[str, int]) -> None:
-        self.client = addr
-        if len(data) < 10 or data[:3] != b"\0\0\0" or data[3] not in (1, 3):
-            return
-        if data[3] == 1:
-            host, rest = socket.inet_ntoa(data[4:8]), data[8:]
-        else:
-            host, rest = data[5:5 + data[4]].decode(), data[5 + data[4]:]
-        port, payload = struct.unpack("!H", rest[:2])[0], rest[2:]
-        self.proxy.destinations.append((data[3], host, port))
-        self.proxy.net.send(payload, self.public, ({STUN_NAME: STUN_ADDR[0]}.get(host, host), port))
-
-    def to_client(self, payload: bytes, src: Tuple[str, int]) -> None:
-        if self.client:
-            header = b"\0\0\0\x01" + socket.inet_aton(src[0]) + struct.pack("!H", src[1])
-            self.transport.sendto(header + payload, self.client)
-
-
-class Socks5Proxy:
-    """A SOCKS5 proxy: UDP ASSOCIATE relays from the exit address, and CONNECT
-    is answered by the proxy itself with PROXIED_BODY. With `credentials` it
-    takes only RFC 1929 username/password."""
-
-    def __init__(self, net: Internet, credentials: Optional[Tuple[bytes, bytes]] = None) -> None:
-        self.net = net
-        self.credentials = credentials
-        self.logins: List[Tuple[bytes, bytes]] = []
-        self.commands: List[int] = []  # CONNECT (1) and UDP ASSOCIATE (3) past authentication
-        self.destinations: List[Tuple[int, str, int]] = []  # (atyp, host, port) relayed
-        self.relays: List[Relay] = []
-        self.associations = 0
-
-    async def start(self) -> str:
-        self.server = await asyncio.start_server(self.serve, "127.0.0.1", 0)
-        return f"socks5://127.0.0.1:{self.server.sockets[0].getsockname()[1]}"
-
-    async def authenticate(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> bool:
-        _, count = await reader.readexactly(2)
-        methods = await reader.readexactly(count)
-        if not self.credentials:
-            writer.write(b"\x05\x00")
-            return True
-        if 2 not in methods:
-            writer.write(b"\x05\xff")
-            return False
-        writer.write(b"\x05\x02")
-        _, length = await reader.readexactly(2)
-        username = await reader.readexactly(length)
-        password = await reader.readexactly((await reader.readexactly(1))[0])
-        self.logins.append((username, password))
-        accepted = (username, password) == self.credentials
-        writer.write(b"\x01" + (b"\x00" if accepted else b"\x01"))
-        return accepted
-
-    async def serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        try:
-            if not await self.authenticate(reader, writer):
-                return
-            _, cmd, _, atyp = await reader.readexactly(4)
-            await reader.readexactly({1: 4, 4: 16}.get(atyp) or (await reader.readexactly(1))[0])
-            await reader.readexactly(2)
-            self.commands.append(cmd)
-            if cmd == 1:
-                writer.write(b"\x05\x00\x00\x01" + bytes(6))
-                await reader.readuntil(b"\r\n\r\n")
-                writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n"
-                             b"Content-Length: %d\r\n\r\n%s" % (len(PROXIED_BODY), PROXIED_BODY))
-                await writer.drain()
-                return
-            if cmd != 3:
-                writer.write(b"\x05\x07\x00\x01" + bytes(6))
-                return
-            # Taken before the await, so concurrent associations get distinct exit ports.
-            public = (EXIT, 40000 + self.associations)
-            self.associations += 1
-            _, relay = await asyncio.get_running_loop().create_datagram_endpoint(
-                lambda: Relay(self, public), local_addr=("127.0.0.1", 0))
-            self.relays.append(relay)
-            port = relay.transport.get_extra_info("sockname")[1]
-            writer.write(b"\x05\x00\x00\x01" + socket.inet_aton("127.0.0.1") + struct.pack("!H", port))
-            await writer.drain()
-            # The association lives as long as its control connection.
-            await reader.read()
-            relay.transport.close()
-        except (asyncio.IncompleteReadError, ConnectionError):
-            pass
-        finally:
-            writer.close()
-
-
 @pytest.fixture(scope="module")
 def loop() -> Iterator[asyncio.AbstractEventLoop]:
-    loop = asyncio.new_event_loop()
-    thread = threading.Thread(target=loop.run_forever, daemon=True)
-    thread.start()
-    yield loop
-    loop.call_soon_threadsafe(loop.stop)
-    thread.join()
-
-
-def run(loop: asyncio.AbstractEventLoop, coro: Any) -> Any:
-    return asyncio.run_coroutine_threadsafe(coro, loop).result(10)
+    yield from running_loop()
 
 
 def start_internet(loop: asyncio.AbstractEventLoop,
                    credentials: Optional[Tuple[bytes, bytes]] = None) -> Tuple[Internet, Stun, str, Socks5Proxy]:
     net = Internet()
+    net.names[STUN_NAME] = STUN_ADDR[0]
     stun = Stun()
 
     def on_stun(data: bytes, src: Tuple[str, int]) -> None:
