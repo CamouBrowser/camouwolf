@@ -180,6 +180,40 @@ def install_remote_server(binary: Path, os_name: str, modules: Any) -> bool:  # 
     return found
 
 
+# Upstream's tracing test waits this many times as long for the page to draw.
+_TRACING_FRAMES = 30
+
+
+def install_tracing_wait(modules: Any) -> bool:  # noqa: ANN401
+    """Let test_chromium_tracing.py's screenshot arrive before it stops tracing.
+
+    It loads a page, waits two animation frames and asserts the trace holds a
+    screenshot. The browser copies a drawn frame out for the trace some time
+    after the page's own frame callbacks, so on a loaded machine tracing stopped
+    first: 1 time in 30 with stock Chromium, 2 in 30 with Camouwolf, and never
+    with a longer wait. The wait is in frames, which slow down with the machine.
+    Returns whether the module was found with the `rafraf` it waits with.
+    """
+    found = False
+    for module in modules:
+        original = getattr(module, "rafraf", None)
+        if original is None:
+            continue
+        found = True
+        if getattr(original, "_camouwolf_wrapped", False):
+            continue
+
+        def make(original: Any):  # noqa: ANN401
+            async def wrapper(target: Any, count: int = 1) -> None:  # noqa: ANN401
+                await original(target, count * _TRACING_FRAMES)
+
+            wrapper._camouwolf_wrapped = True  # type: ignore[attr-defined]
+            return wrapper
+
+        module.rafraf = make(original)
+    return found
+
+
 # ---------------------------------------------------------------------------
 # hooks
 # ---------------------------------------------------------------------------
@@ -218,6 +252,12 @@ def pytest_collection_modifyitems(config, items) -> None:  # noqa: ANN001
         raise RuntimeError(
             "tests use launch_server but no conftest defines RemoteServer: upstream moved it, "
             "and its server would launch a stock Chromium"
+        )
+    tracing = {item.module for item in items if item.nodeid.startswith("tests/async/test_chromium_tracing.py::")}
+    if tracing and not install_tracing_wait(tracing):
+        raise RuntimeError(
+            "tests/async/test_chromium_tracing.py no longer waits with rafraf(): see whether it now "
+            "waits for the screenshot itself, and drop or update install_tracing_wait"
         )
     entries = getattr(config, "_camouwolf_skiplist", [])
     shard = getattr(config, "_camouwolf_shard", None)

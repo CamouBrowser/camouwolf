@@ -101,6 +101,25 @@ def test_remote_servers_launch_the_build_through_the_launcher(monkeypatch, tmp_p
     assert not pw_camouwolf_plugin.install_remote_server(Path("/b/camouwolf"), "linux", [types.SimpleNamespace()])
 
 
+def test_the_tracing_test_waits_for_its_screenshot() -> None:
+    import asyncio
+    import types
+
+    from ci import pw_camouwolf_plugin as plugin
+
+    counts = []
+
+    async def rafraf(target, count=1):  # noqa: ANN001, ANN202
+        counts.append((target, count))
+
+    module = types.SimpleNamespace(rafraf=rafraf)
+    assert plugin.install_tracing_wait([module])
+    assert plugin.install_tracing_wait([module])  # wrapped once, however often it is collected
+    asyncio.run(module.rafraf("page"))
+    assert counts == [("page", plugin._TRACING_FRAMES)]
+    assert not plugin.install_tracing_wait([types.SimpleNamespace()])
+
+
 def test_shards_partition_the_suite() -> None:
     ids = [f"tests/async/test_{i}.py::test_{j}" for i in range(40) for j in range(10)]
     total = 6
