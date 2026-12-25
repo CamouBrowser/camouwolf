@@ -149,8 +149,12 @@ runs:
       if: inputs.finished != 'true'
       shell: bash
       # The job has six hours; an hour is kept for packing and uploading out/.
+      # The compile runs niced: at full priority on every core it starved the
+      # runner's own agent, which lost the server mid-compile (twice in one
+      # release, 4 h of work each).
       run: |
         export CAMOUWOLF_BUILD_SECONDS=$(( 5 * 3600 - ($(date +%s) - STAGE_START) ))
+        export CAMOUWOLF_NICE=1
         python3 -m ci.run_build --target "${{ inputs.target }}" --arch "${{ inputs.arch }}" \
           --stages build --no-package
         src="$CAMOUWOLF_BUILD_DIR/chromium/src"
