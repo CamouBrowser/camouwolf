@@ -5,6 +5,8 @@
 
 from playwright.async_api import Page
 
+from tests.server import Server
+
 # What one wheel notch gives in Chromium's native event builders, per OS: the
 # pixels it scrolls, and the CSS pixels of mouse.wheel() that make one notch.
 NOTCH = {"Win32": (100, 100), "MacIntel": (40, 40)}
@@ -227,9 +229,10 @@ async def test_the_pointer_is_on_a_device_pixel_and_stays_there(page: Page) -> N
         </script>"""
     )
     assert await page.evaluate("devicePixelRatio") == 1
-    await page.mouse.move(10.6, 20.4)
-    await page.mouse.move(10.2, 20.9)
-    await page.mouse.move(11.5, 20.5)
+    for x, y in ((10.6, 20.4), (10.2, 20.9), (11.5, 20.5)):
+        await page.mouse.move(x, y)
+        # Moves in one frame are one event (0064); give each move a frame.
+        await page.evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
     # A macOS mouse reports the pixel it is on again; Windows and Linux ones do not.
     repeat = await page.evaluate("navigator.platform") == "MacIntel"
     assert await page.evaluate("log") == [
@@ -248,9 +251,11 @@ MOVE_LOG = """<script>
 </script>"""
 
 
-async def test_moves_faster_than_frames_are_coalesced(page: Page) -> None:
+async def test_moves_faster_than_frames_are_coalesced(page: Page, server: Server) -> None:
     # A 125 Hz mouse reports about two moves a frame, and the page gets one
     # pointermove a frame that carries them; every move is in one of them.
+    # getCoalescedEvents() is for secure contexts only, which about:blank is not.
+    await page.goto(server.EMPTY_PAGE)
     await page.set_content(MOVE_LOG)
     await page.mouse.move(10, 10)
     await page.mouse.move(310, 10, steps=30)
@@ -259,6 +264,32 @@ async def test_moves_faster_than_frames_are_coalesced(page: Page) -> None:
     assert sum(moves) == 31
     assert max(moves) >= 2
     assert len(moves) < 31
+
+
+async def test_a_tweened_click_passes_every_step_and_lands_on_its_target(page: Page, server: Server) -> None:
+    # What upstream's test_click_with_tweened_mouse_movement checked, with
+    # steps that share a frame coalesced into one event (0064).
+    await page.goto(server.EMPTY_PAGE)
+    await page.set_content(
+        """<body style="margin: 0; height: 500px; width: 500px">
+          <div style="position: relative; top: 280px; left: 150px; width: 100px; height: 40px">Click me</div>
+        </body>"""
+    )
+    await page.mouse.move(100, 100)
+    await page.evaluate(
+        """() => {
+          window.points = []; window.moves = 0; window.clicks = [];
+          addEventListener('pointermove', e => {
+            for (const c of e.getCoalescedEvents()) points.push([c.clientX, c.clientY]);
+          });
+          addEventListener('mousemove', () => moves++);
+          addEventListener('click', e => clicks.push([e.clientX, e.clientY, e.target.textContent]));
+        }"""
+    )
+    await page.locator("div").click(steps=5)
+    assert await page.evaluate("points") == [[120, 140], [140, 180], [160, 220], [180, 260], [200, 300]]
+    assert 1 <= await page.evaluate("moves") <= 5
+    assert await page.evaluate("clicks") == [[200, 300, "Click me"]]
 
 
 async def test_what_follows_a_move_sees_it(page: Page) -> None:

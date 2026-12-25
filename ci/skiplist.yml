@@ -75,7 +75,7 @@ skip:
   # it, as Camoucat does (ci/tribal-rules.yml,
   # driven-input-is-shaped-by-the-browser): inserted text is pasted, a shifted
   # character holds Shift, and a wheel call is one notch. Upstream asserts the
-  # raw events Playwright sends.
+  # raw events Playwright sends, and that moves reach the page one by one.
   - test: tests/async/test_keyboard.py::test_should_only_emit_input_event
     reason: >-
       Asserts keyboard.insert_text("hello world") fires one `input` event and
@@ -99,3 +99,9 @@ skip:
       Asserts mouse.wheel(0, 100) arrives as one precise wheel event of deltaY
       100. A mouse wheel cannot produce that: stock Chromium on Linux gets
       deltaY 120 a notch, and each 100 px of the call is a notch (0038).
+  - test: tests/async/test_click.py::test_click_with_tweened_mouse_movement
+    reason: >-
+      Asserts click(steps=5) gives the page five mousemove events. Moves go out
+      as a 125 Hz mouse's, 8 ms apart, and Chromium dispatches one mousemove a
+      frame (0064), so two steps that share a frame reach the page as one, as a
+      real mouse's do; how many share one depends on frame timing.
