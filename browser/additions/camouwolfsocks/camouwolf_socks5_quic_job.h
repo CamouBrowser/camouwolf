@@ -22,7 +22,7 @@ namespace net {
 
 // Connects to a destination through a SOCKS5 proxy's UDP relay: an
 // association of the session's own, then the handshake a direct job makes. See
-// docs/PATCHES.md, 0062.
+// docs/PATCHES.md, 0065.
 class QuicSessionPool::Socks5Job : public QuicSessionPool::Job {
  public:
   Socks5Job(QuicSessionPool* pool,

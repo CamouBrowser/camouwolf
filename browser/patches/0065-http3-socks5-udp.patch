@@ -182,7 +182,7 @@ diff --git a/net/quic/quic_session_pool.cc b/net/quic/quic_session_pool.cc
            quic_connection_reuse_details, management_config, net_log);
      }
 +  } else if (IsSocks5Proxy(session_key.proxy_chain())) {
-+    // CAMOUWOLF: over the proxy's UDP relay. See docs/PATCHES.md, 0062.
++    // CAMOUWOLF: over the proxy's UDP relay. See docs/PATCHES.md, 0065.
 +    job = std::make_unique<Socks5Job>(
 +        this, quic_version, std::move(key), *proxy_annotation_tag,
 +        session_creation_initiator, quic_connection_reuse_details,
@@ -280,7 +280,7 @@ diff --git a/net/quic/dedicated_web_transport_http3_client.h b/net/quic/dedicate
    int DoLocalNetworkAccessCheck();
    int DoLocalNetworkAccessCheckComplete(int rv);
 +  // CAMOUWOLF: a UDP relay from the SOCKS5 proxy, when there is one. See
-+  // docs/PATCHES.md, 0062.
++  // docs/PATCHES.md, 0065.
 +  int DoAssociate();
 +  int DoAssociateComplete(int rv);
    // Establishes the QUIC connection.

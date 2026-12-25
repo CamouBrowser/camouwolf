@@ -61,7 +61,7 @@ install_if_changed "$REPO/browser/additions/camouwolfucrt/camouwolf_ucrt_pow_tab
 install_if_changed "$REPO/browser/additions/camouwolfp2p/camouwolf_proxied_p2p.h" "$SRC/services/network/p2p/camouwolf_proxied_p2p.h"
 install_if_changed "$REPO/browser/additions/camouwolfp2p/camouwolf_proxied_p2p.cc" "$SRC/services/network/p2p/camouwolf_proxied_p2p.cc"
 
-# UDP through a SOCKS5 proxy (patch 0062), for QUIC and for the WebRTC relay
+# UDP through a SOCKS5 proxy (patch 0065), for QUIC and for the WebRTC relay
 # above: whole files with no upstream counterpart.
 install_if_changed "$REPO/browser/additions/camouwolfsocks/camouwolf_socks5_udp.h" "$SRC/net/socket/camouwolf_socks5_udp.h"
 install_if_changed "$REPO/browser/additions/camouwolfsocks/camouwolf_socks5_udp.cc" "$SRC/net/socket/camouwolf_socks5_udp.cc"

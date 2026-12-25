@@ -998,7 +998,7 @@ proxy that wants a password refused every connection. The client now offers
 username/password (RFC 1929) beside no authentication when the launch gave
 credentials for that proxy, and sends them if the proxy picks that method; a
 refusal fails the connection. The page path (CONNECT) and WebRTC's relay
-(UDP ASSOCIATE) share the greeting and request builders, as does QUIC's (0062).
+(UDP ASSOCIATE) share the greeting and request builders, as does QUIC's (0065).
 
 The launcher takes the credentials off the proxy Playwright sees and writes
 them to `proxy:socks5Credentials`, keyed by the proxy as `host:port` (lowercase,
@@ -1294,7 +1294,7 @@ Bluetooth answers as a machine with no adapter (0019).
 
 still reads logged errors and objects.
 
-### 0062 — HTTP/3 through a SOCKS5 proxy
+### 0065 — HTTP/3 through a SOCKS5 proxy
 
 `net/http/http_stream_factory_job.cc`, `net/quic/`, plus
 `browser/additions/camouwolfsocks/`. Chromium carries QUIC only over QUIC

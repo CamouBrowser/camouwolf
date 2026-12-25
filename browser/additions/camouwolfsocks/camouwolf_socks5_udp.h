@@ -4,7 +4,7 @@
 // UDP through a SOCKS5 proxy (RFC 1928 section 7): the association a control
 // connection makes, the header on each relayed datagram, and a client socket
 // for QUIC made of both. WebRTC's relay socket (patch 0031) shares the first
-// two. See docs/PATCHES.md, 0062.
+// two. See docs/PATCHES.md, 0065.
 
 #ifndef NET_SOCKET_CAMOUWOLF_SOCKS5_UDP_H_
 #define NET_SOCKET_CAMOUWOLF_SOCKS5_UDP_H_

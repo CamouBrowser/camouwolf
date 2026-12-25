@@ -1,4 +1,4 @@
-"""Behind a SOCKS5 proxy the browser speaks HTTP/3 as Chrome at the exit does (0062).
+"""Behind a SOCKS5 proxy the browser speaks HTTP/3 as Chrome at the exit does (0065).
 
 QUIC goes through the proxy's UDP ASSOCIATE relay (RFC 1928 section 7), one
 association per connection. A proxy whose UDP does not work leaves the page on

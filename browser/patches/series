@@ -262,4 +262,4 @@
 # Behind a SOCKS5 proxy every request went over TCP, where Chrome at the exit
 # speaks HTTP/3. QUIC and WebTransport now go through the proxy's UDP ASSOCIATE
 # relay, on code shared with 0031.
-0062-http3-socks5-udp.patch
+0065-http3-socks5-udp.patch

@@ -91,7 +91,7 @@ Left as stock Chromium has it, on purpose:
 | Timezone, locale and geolocation from the proxy's exit IP | launcher, `geoip=True` |
 | WebRTC looks like a machine at the proxy's exit: UDP through a SOCKS5 relay, the exit's address | `0030`, `0031` |
 | SOCKS5 proxies with a username and password | `0041` |
-| HTTP/3 and WebTransport through a SOCKS5 proxy that relays UDP | `0062` |
+| HTTP/3 and WebTransport through a SOCKS5 proxy that relays UDP | `0065` |
 | IPv4-only without a proxy, so an IPv6 address cannot place the host elsewhere | `0028` |
 | CA certificates for a proxy that terminates TLS | `0045` |
 
