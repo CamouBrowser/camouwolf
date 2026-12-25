@@ -1,6 +1,7 @@
 # camouwolf
 
-The Node.js launcher for Camouwolf, the anti-detect Chromium build.
+The Node.js launcher for Camouwolf, the anti-detect Chromium build, with the
+same options as the Python one.
 
 ```sh
 npm install camouwolf playwright-core
@@ -9,6 +10,12 @@ npx camouwolf fetch
 
 ```js
 import { Camouwolf } from "camouwolf";
+
+const browser = await Camouwolf({ headless: true });
+const page = await browser.newPage();
+await page.goto("https://example.com");
+console.log(await page.title());
+await browser.close();
 ```
 
 This package is the `camoucore/camouwolf` launcher from
