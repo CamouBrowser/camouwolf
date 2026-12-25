@@ -1411,7 +1411,8 @@ names the other host itself.
 
 **What differs from Chrome at the exit.**
 
-- HTTP/3 is learned from `Alt-Svc`, so the first connection to an origin is TCP.
+- HTTP/3 is learned from `Alt-Svc`, so the first connection to an origin is TCP,
+  except to the Google hosts Chrome already knows speak it.
   Chrome can also learn it from the origin's HTTPS DNS record, before the first
   connection. That record is not looked up behind a proxy: the lookup would leave
   from this machine.

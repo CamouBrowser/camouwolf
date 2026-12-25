@@ -265,6 +265,8 @@ def test_a_proxy_without_udp_leaves_the_page_on_tcp(binary: Path, world: World, 
         loaded = time.monotonic() - start
         answers = fetched(page, world.one, count=12)
     assert 3 in proxy.commands, proxy.commands  # it was asked
+    if udp == "drop":  # the one that shows which host the asking was for
+        assert (3, ONE, 443) in proxy.destinations, proxy.destinations
     assert {via for via, _ in answers} == {"tcp"} and world.one.quic_clients == [], answers
     assert loaded < HELD_UP and max(took for _, took in answers) < HELD_UP, (loaded, answers)
 
