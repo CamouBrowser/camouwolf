@@ -87,8 +87,8 @@ async def interrupted(browser: Browser, proxy: Socks5Proxy, leak_url: str, draw:
 async def drive(binary: Path, proxy: Socks5Proxy, proxy_url: str, leak_url: str, seed: int) -> Counter:
     draw, rounds = random.Random(seed), Counter()
     async with async_playwright() as playwright:
-        browser = await playwright.chromium.launch(
-            **options(binary, config={"webrtc:ipv4": EXIT}, proxy={"server": proxy_url}))
+        launch = options(binary, config={"webrtc:ipv4": EXIT}, proxy={"server": proxy_url})
+        browser = await playwright.chromium.launch(**launch)
         (main,) = main_processes()
         warm = await browser.new_page()
         await warm.goto("http://exit.test/")
