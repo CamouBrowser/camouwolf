@@ -1363,7 +1363,7 @@ until every injector is gone, and one that waited for the page's answer froze
 the whole browser. The held commands are dispatched from a task of their own,
 since that cleanup also runs while the session is being torn down.
 `tests/playwright/test_input_events.py`,
-`tests/native/test_protocol_move_interrupted.py`.
+`tests/native/test_protocol_input_interrupted.py`.
 
 ### 0065 — HTTP/3 through a SOCKS5 proxy
 
@@ -1427,3 +1427,6 @@ names the other host itself.
 and checks each of these: the relay, the names, refusal, silence, dropped
 datagrams, a lost association, an HTTP proxy, two contexts on two proxies,
 WebTransport, and the handshake against an unproxied launch.
+`tests/native/test_http3_interrupted.py` closes pages, drops associations and
+answers with garbage at random moments, and checks that the network process
+lives through it.

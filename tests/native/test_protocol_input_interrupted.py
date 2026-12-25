@@ -1,8 +1,10 @@
-"""A page that goes while a mouse move is pending takes only itself down (0064).
+"""A page that goes while a client's input is on its way takes only itself down (0062, 0064).
 
 A move is answered before the page has it, and one sent within 8 ms of the last
 waits its turn. A page closed in between never answered, the browser's cleanup
-waited for it for ever, and every other page of the browser froze with it.
+waited for it for ever, and every other page of the browser froze with it. Text
+is pasted and shifted keys are typed over some 200 ms of timed steps, which a
+page can leave in the middle of as well.
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ from playwright.async_api import Browser, Error, Page, async_playwright
 from _procs import main_processes, options
 
 ROUNDS = 60
-PAGE = "<!doctype html><title>{}</title><body style='height: 500px'>"
+PAGE = "<!doctype html><title>{}</title><body style='height: 500px'><textarea></textarea><iframe src='https://frame.test/'></iframe>"
 
 
 async def quietly(action: Awaitable) -> None:
@@ -50,10 +52,38 @@ async def leave_during_moves(page: Page, n: int) -> None:
     assert await page.title() == "two.test"
 
 
+async def remove_the_frame_under_moves(page: Page, n: int) -> None:
+    await page.goto("https://one.test/")
+    box = await page.locator("iframe").bounding_box()
+    await asyncio.gather(
+        page.mouse.move(box["x"] + 50, box["y"] + 50 + n % 20, steps=6),
+        page.evaluate("document.querySelector('iframe').remove()"),
+    )
+    assert await page.title() == "one.test"
+
+
+async def leave_during_text(page: Page, n: int) -> None:
+    # At a different moment of the paste or of the Shift each round.
+    await page.goto("https://one.test/")
+    await page.focus("textarea")
+
+    async def leave() -> None:
+        await asyncio.sleep(n % 12 * 0.02)
+        await (page.close() if n % 3 == 0 else page.goto("https://two.test/"))
+
+    text = page.keyboard.insert_text("a whole string") if n % 2 else page.keyboard.type("A!")
+    await asyncio.gather(quietly(text), quietly(leave()))
+    if not page.is_closed():
+        # No key is left down and no text is left over for the next page.
+        await page.fill("textarea", "after")
+        assert await page.input_value("textarea") == "after"
+
+
 async def drive(binary: Path, step: Callable[[Page, int], Awaitable[None]]) -> None:
     async def serve(route) -> None:
         host = route.request.url.split("/")[2]
-        await route.fulfill(body=PAGE.format(host), content_type="text/html")
+        body = "<!doctype html>" if host == "frame.test" else PAGE.format(host)
+        await route.fulfill(body=body, content_type="text/html")
 
     async def one(browser: Browser, n: int) -> None:
         context = await browser.new_context()
@@ -75,7 +105,10 @@ async def drive(binary: Path, step: Callable[[Page, int], Awaitable[None]]) -> N
 
 
 @pytest.mark.parametrize(
-    "step", [close_during_a_click, close_during_moves_and_held_commands, leave_during_moves], ids=lambda s: s.__name__
+    "step",
+    [close_during_a_click, close_during_moves_and_held_commands, leave_during_moves, remove_the_frame_under_moves,
+     leave_during_text],
+    ids=lambda s: s.__name__,
 )
-def test_a_page_that_goes_during_a_move_leaves_the_browser_working(binary: Path, step) -> None:  # noqa: ANN001
+def test_a_page_that_goes_during_input_leaves_the_browser_working(binary: Path, step) -> None:  # noqa: ANN001
     asyncio.run(drive(binary, step))
