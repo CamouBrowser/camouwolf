@@ -63,16 +63,19 @@ async def remove_the_frame_under_moves(page: Page, n: int) -> None:
 
 
 async def leave_during_text(page: Page, n: int) -> None:
-    # At a different moment of the paste or of the Shift each round.
+    # At a different moment of the paste or of the Shift each round. The text is
+    # the client's to enter: it must be answered, and not fail because the page
+    # went, unless the client closed the page itself.
     await page.goto("https://one.test/")
     await page.focus("textarea")
+    leave = [page.close, page.reload, lambda: page.goto("https://two.test/")][n % 3]
 
-    async def leave() -> None:
+    async def leaves() -> None:
         await asyncio.sleep(n % 12 * 0.02)
-        await (page.close() if n % 3 == 0 else page.goto("https://two.test/"))
+        await leave()
 
-    text = page.keyboard.insert_text("a whole string") if n % 2 else page.keyboard.type("A!")
-    await asyncio.gather(quietly(text), quietly(leave()))
+    text = page.keyboard.insert_text("a whole string") if n // 3 % 2 else page.keyboard.type("A!")
+    await asyncio.gather(quietly(text) if n % 3 == 0 else text, leaves())
     if not page.is_closed():
         # No key is left down and no text is left over for the next page.
         await page.fill("textarea", "after")

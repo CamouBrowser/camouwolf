@@ -1325,8 +1325,13 @@ driver does, gets no second one.
 
 The modifier's lead, V's hold and the release's trail are drawn from a
 person's (Dhakal et al., CHI 2018), the figures Camoucat uses; they are one
-command's own events and never pace one command against the next. A launch
-with no config keeps upstream's keys. `tests/playwright/test_input_events.py`.
+command's own events and never pace one command against the next. A page can
+go during these steps. Input still in them then ends with it and is answered as
+done, as upstream answers a key it had already sent: a key waiting for its Shift
+goes neither to the next page nor to the one leaving, which would never answer.
+A launch with no config keeps upstream's keys.
+`tests/playwright/test_input_events.py`,
+`tests/native/test_protocol_input_interrupted.py`.
 
 ### 0063 — protocol mouse points are device pixels
 
