@@ -883,3 +883,37 @@ def test_a_package_with_a_path_outside_it_is_refused(tmp_path: Path) -> None:
         z.writestr("../outside.exe", b"pe")
     with pytest.raises(SystemExit):
         release.main(["pe-extract", "--zip", str(package), "--dir", str(tmp_path / "pe")])
+
+
+def test_the_font_pin_check_outlasts_a_busy_github(monkeypatch):
+    """A 503 is asked again, up to a limit; a 404 is an answer."""
+    import io
+    import urllib.error
+
+    path = REPO_ROOT / "scripts" / "gen-bundle-fonts.py"
+    spec = importlib.util.spec_from_file_location("gen_bundle_fonts", path)
+    fonts = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fonts)
+    monkeypatch.setattr(fonts.time, "sleep", lambda _: None)
+    asked = []
+
+    def answers(*codes):
+        left = list(codes)
+        asked.clear()
+
+        def urlopen(url, timeout):
+            asked.append(url)
+            code = left.pop(0)
+            if code != 200:
+                raise urllib.error.HTTPError(url, code, "no", None, None)
+            return io.BytesIO(b'{"sha256": "x"}')
+
+        monkeypatch.setattr(fonts.urllib.request, "urlopen", urlopen)
+
+    answers(503, 429, 200)
+    assert fonts.camoufox_spec("o/r") == {"sha256": "x"} and len(asked) == 3
+    for codes in ((404,), (503,) * 5):
+        answers(*codes)
+        with pytest.raises(urllib.error.HTTPError):
+            fonts.camoufox_spec("o/r")
+        assert len(asked) == len(codes)
