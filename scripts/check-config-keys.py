@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import pathlib
 import re
 import sys
@@ -146,7 +147,13 @@ def written_keys(known: set[str]) -> dict[str, set[str]]:
     """
     found: dict[str, set[str]] = {}
     for path in LAUNCHER_FILES:
-        rel = str(path.relative_to(REPO)) if path.is_relative_to(REPO) else str(path.relative_to(core_dir().parent))
+        if path.is_relative_to(REPO):
+            rel = str(path.relative_to(REPO))
+        else:
+            # An editable camoucore checkout keeps the launcher and core packages
+            # as siblings under python/, not one inside the other.
+            base = pathlib.Path(os.path.commonpath([path, core_dir()]))
+            rel = str(path.relative_to(base))
         if path.suffix == ".yml":
             # Mapping values, without a YAML dependency: `  field: some.key`.
             for line in path.read_text().splitlines():

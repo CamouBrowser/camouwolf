@@ -24,6 +24,7 @@ base/i18n/icu_util.cc
 third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
 third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.h
 third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
+third_party/blink/renderer/modules/webgl/webgl_renderbuffer.h
 third_party/blink/renderer/modules/webgpu/gpu_adapter_info.cc
 third_party/blink/renderer/modules/webgpu/gpu.cc
 third_party/blink/renderer/modules/webgpu/gpu_adapter.cc
@@ -76,6 +77,8 @@ third_party/blink/renderer/core/css/css_font_selector_base.h
 third_party/blink/renderer/core/css/css_font_selector_base.cc
 third_party/blink/renderer/core/css/css_font_selector.cc
 third_party/blink/renderer/core/css/offscreen_font_selector.cc
+third_party/blink/renderer/core/css/local_font_face_source.cc
+third_party/blink/renderer/platform/fonts/font_fallback_list.cc
 
 # --- the platform UI font (system-ui + the CSS2 keywords) --------------------
 third_party/blink/renderer/platform/fonts/font_cache.cc
@@ -193,6 +196,9 @@ chrome/browser/net/profile_network_context_service.cc
 # --- show cursor --------------------------------------------------------------
 third_party/blink/renderer/core/exported/web_dev_tools_agent_impl.cc
 
+# --- window bounds -----------------------------------------------------------
+chrome/browser/ui/browser_window_state.cc
+
 # --- CPU arithmetic: Opus ---
 content/common/BUILD.gn
 content/common/DEPS
@@ -223,8 +229,43 @@ third_party/skia/src/opts/SkRasterPipeline_opts.h
 third_party/skia/src/opts/SkSwizzler_opts.inc
 # --- Inspector: V8 ------------------------------------------------------------
 v8/src/execution/messages.cc
+v8/src/inspector/injected-script.cc
+v8/src/inspector/injected-script.h
 v8/src/inspector/v8-console-message.cc
+v8/src/inspector/v8-console-message.h
 v8/src/inspector/value-mirror.cc
+
+# --- HTTP proxy credentials --------------------------------------------------
+net/http/http_auth_controller.h
+net/http/http_auth_controller.cc
+
+# --- protocol evaluation activation ------------------------------------------
+third_party/blink/renderer/core/inspector/thread_debugger_common_impl.h
+third_party/blink/renderer/core/inspector/thread_debugger_common_impl.cc
+
+# --- fullscreen under a protocol client --------------------------------------
+chrome/browser/ui/exclusive_access/fullscreen_controller.cc
+
+# --- no bad-flags infobar ------------------------------------------------------
+chrome/browser/ui/startup/infobar_utils.cc
+
+# --- inspector stack capture -------------------------------------------------
+v8/src/inspector/v8-debugger.cc
+
+# --- headless font scale -----------------------------------------------------
+ui/ozone/platform/headless/headless_screen.cc
+
+# --- headless permission prompts ---------------------------------------------
+components/permissions/permission_request_manager.cc
+
+# --- headless fullscreen covers the screen -------------------------------------
+ui/ozone/platform/headless/headless_window.cc
+
+# --- protocol navigation focuses the page --------------------------------------
+content/browser/devtools/protocol/page_handler.cc
+
+# --- WebAuthn capabilities ----------------------------------------------------
+third_party/blink/renderer/modules/credentialmanagement/public_key_credential.cc
 
 # --- HTTP/3 through a SOCKS5 proxy --------------------------------------------
 net/BUILD.gn

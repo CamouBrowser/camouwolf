@@ -108,6 +108,7 @@ class ProxiedUdpSocket final : public net::DatagramServerSocket {
  public:
   ProxiedUdpSocket(std::optional<net::IPEndPoint> socks5,
                    std::optional<net::Socks5Credentials> credentials,
+                   std::vector<net::IPAddress> identity_addresses,
                    net::ClientSocketFactory* client_socket_factory,
                    const net::NetworkTrafficAnnotationTag& traffic_annotation,
                    net::NetLog* net_log);
@@ -177,8 +178,13 @@ class ProxiedUdpSocket final : public net::DatagramServerSocket {
   const std::optional<net::Socks5Credentials> credentials_;
   const raw_ptr<net::ClientSocketFactory> client_socket_factory_;
   const net::NetworkTrafficAnnotationTag traffic_annotation_;
-  // The identity's address, with the port held here.
+  const std::vector<net::IPAddress> identity_addresses_;
+  // The address the socket was asked to listen on, with the port held here.
   net::IPEndPoint local_;
+  // What a local peer knows this socket by: the identity's address in the
+  // socket's family. A socket without capture permission listens on the
+  // wildcard, so local_ does not hold it.
+  net::IPAddress own_;
   net::IPAddress loopback_;
 
   State state_ = State::kAssociating;

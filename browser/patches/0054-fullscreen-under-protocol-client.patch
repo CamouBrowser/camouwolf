@@ -1,0 +1,24 @@
+diff --git a/chrome/browser/ui/exclusive_access/fullscreen_controller.cc b/chrome/browser/ui/exclusive_access/fullscreen_controller.cc
+--- a/chrome/browser/ui/exclusive_access/fullscreen_controller.cc
++++ b/chrome/browser/ui/exclusive_access/fullscreen_controller.cc
+@@ -28,6 +28,7 @@
+ #include "chrome/browser/ui/exclusive_access/fullscreen_within_tab_helper.h"
+ #include "components/history/core/browser/history_service.h"
+ #include "components/history/core/browser/history_types.h"
++#include "content/public/browser/devtools_agent_host.h"
+ #include "content/public/browser/fullscreen_types.h"
+ #include "content/public/browser/navigation_details.h"
+ #include "content/public/browser/navigation_entry.h"
+@@ -712,7 +713,11 @@
+   }
+ 
+   if (enter_fullscreen) {
+-    if (web_contents->IsBeingVisiblyCaptured()) {
++    // CAMOUWOLF: a protocol client's focus emulation counts as a visible
++    // capture, which kept every driven page's fullscreen inside the tab; a
++    // person's Chrome fills the screen. A capture under a client is taken as it.
++    if (web_contents->IsBeingVisiblyCaptured() &&
++        !content::DevToolsAgentHost::IsDebuggerAttached(web_contents)) {
+       FullscreenWithinTabHelper::CreateForWebContents(web_contents);
+       FullscreenWithinTabHelper::FromWebContents(web_contents)
+           ->SetIsFullscreenWithinTab(true);

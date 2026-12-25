@@ -77,10 +77,12 @@ std::optional<std::string> NameForPlaceholder(const net::IPAddress& address) {
 std::unique_ptr<net::DatagramServerSocket> CreateUdpSocket(
     std::optional<net::IPEndPoint> socks5,
     std::optional<net::Socks5Credentials> credentials,
+    std::vector<net::IPAddress> identity_addresses,
     net::ClientSocketFactory* client_socket_factory,
     const net::NetworkTrafficAnnotationTag& traffic_annotation,
     net::NetLog* net_log) {
   return std::make_unique<ProxiedUdpSocket>(socks5, credentials,
+                                            std::move(identity_addresses),
                                             client_socket_factory,
                                             traffic_annotation, net_log);
 }
@@ -209,7 +211,7 @@ net::IPAddressList ProxiedP2P::Resolve(
 P2PSocketUdp::DatagramServerSocketFactory ProxiedP2P::UdpSocketFactory(
     const net::NetworkTrafficAnnotationTag& traffic_annotation) const {
   return base::BindRepeating(
-      &CreateUdpSocket, socks5_, credentials_,
+      &CreateUdpSocket, socks5_, credentials_, identity_addresses_,
       base::Unretained(
           context_->GetNetworkSessionContext()->client_socket_factory.get()),
       traffic_annotation);
@@ -218,6 +220,7 @@ P2PSocketUdp::DatagramServerSocketFactory ProxiedP2P::UdpSocketFactory(
 ProxiedUdpSocket::ProxiedUdpSocket(
     std::optional<net::IPEndPoint> socks5,
     std::optional<net::Socks5Credentials> credentials,
+    std::vector<net::IPAddress> identity_addresses,
     net::ClientSocketFactory* client_socket_factory,
     const net::NetworkTrafficAnnotationTag& traffic_annotation,
     net::NetLog* net_log)
@@ -226,7 +229,8 @@ ProxiedUdpSocket::ProxiedUdpSocket(
       socks5_(socks5),
       credentials_(std::move(credentials)),
       client_socket_factory_(client_socket_factory),
-      traffic_annotation_(traffic_annotation) {
+      traffic_annotation_(traffic_annotation),
+      identity_addresses_(std::move(identity_addresses)) {
 #if BUILDFLAG(IS_WIN)
   socket_->UseNonBlockingIO();
 #endif
@@ -251,6 +255,12 @@ int ProxiedUdpSocket::Listen(const net::IPEndPoint& address) {
     return result;
   }
   local_ = net::IPEndPoint(address.address(), bound.port());
+  own_ = address.address();
+  for (const net::IPAddress& identity : identity_addresses_) {
+    if (identity.IsIPv4() == ipv4) {
+      own_ = identity;
+    }
+  }
   if (!socks5_) {
     state_ = State::kClosed;
     return net::OK;
@@ -360,8 +370,7 @@ int ProxiedUdpSocket::SendTo(net::IOBuffer* buf,
                              const net::IPEndPoint& address,
                              net::CompletionOnceCallback callback) {
   auto payload = buf->first(static_cast<size_t>(buf_len));
-  if (address.address().IsLoopback() ||
-      address.address() == local_.address()) {
+  if (address.address().IsLoopback() || address.address() == own_) {
     // The other end of a connection on this host, which the page knows by
     // the identity's address.
     Queue({base::MakeRefCounted<net::VectorIOBuffer>(payload), buf_len, false,
@@ -484,7 +493,7 @@ std::optional<int> ProxiedUdpSocket::Accept(int size) {
         source->port));
     data = data.subspan(source->header_size);
   } else if (datagram_from_.address().IsLoopback()) {
-    from = net::IPEndPoint(local_.address(), datagram_from_.port());
+    from = net::IPEndPoint(own_, datagram_from_.port());
   } else {
     // Nothing reaches the identity's address but through the relay.
     return std::nullopt;

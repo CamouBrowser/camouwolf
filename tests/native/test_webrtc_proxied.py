@@ -231,6 +231,39 @@ def test_behind_socks5_a_capturing_page_finds_no_host_address(
     assert stun.requests and leak.requests == [], (stun.requests, leak.requests)
 
 
+# Two peers in one page, with no ICE server: only host candidates, as a page
+# testing whether its UDP goes anywhere uses.
+LOOPBACK = """async () => {
+  const a = new RTCPeerConnection(), b = new RTCPeerConnection();
+  a.onicecandidate = (e) => e.candidate && b.addIceCandidate(e.candidate);
+  b.onicecandidate = (e) => e.candidate && a.addIceCandidate(e.candidate);
+  const channel = a.createDataChannel('x');
+  const opened = new Promise((done) => { channel.onopen = () => done('open'); setTimeout(() => done('timeout'), 10000); });
+  await a.setLocalDescription(); await b.setRemoteDescription(a.localDescription);
+  await b.setLocalDescription(); await a.setRemoteDescription(b.localDescription);
+  const result = await opened;
+  a.close(); b.close();
+  return result;
+}"""
+
+
+def test_behind_socks5_two_peers_on_this_machine_connect(binary: Path, internet: Any) -> None:
+    """Chrome on a machine with UDP reaches itself over its host candidates."""
+    _, _, proxy_url, proxy = internet
+    launch = options(binary, config={"webrtc:ipv4": EXIT}, proxy={"server": proxy_url})
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(**launch)
+        try:
+            context = browser.new_context()
+            context.route(PAGE, lambda route: route.fulfill(body="<!doctype html>", content_type="text/html"))
+            page = context.new_page()
+            page.goto(PAGE)
+            # A send to the identity's address is one to this machine, never to the relay.
+            assert page.evaluate(LOOPBACK) == "open", proxy.destinations[:5]
+        finally:
+            browser.close()
+
+
 def test_behind_an_http_proxy_nothing_is_sent(binary: Path, local_stun: Tuple[LocalStun, str]) -> None:
     leak, leak_url = local_stun
     got = gather(binary, leak_url, capture=True, proxy={"server": "http://127.0.0.1:1"})

@@ -1,0 +1,21 @@
+diff --git a/chrome/browser/ui/browser_window_state.cc b/chrome/browser/ui/browser_window_state.cc
+--- a/chrome/browser/ui/browser_window_state.cc
++++ b/chrome/browser/ui/browser_window_state.cc
+@@ -165,8 +165,15 @@
+   const base::CommandLine& parsed_command_line =
+       *base::CommandLine::ForCurrentProcess();
+ 
+-  internal::UpdateWindowBoundsAndShowStateFromCommandLine(parsed_command_line,
+-                                                          bounds, show_state);
++  // Camouwolf: the launcher passes the identity's window size and position with
++  // --window-size/--window-position. Chrome's command-line override also
++  // rewrites script-opened popups, losing window.open()'s width, height, left
++  // and top features; a person's Chrome has no such switch and honours them.
++  // Apply the override only to a normal browser window.
++  if (browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL) {
++    internal::UpdateWindowBoundsAndShowStateFromCommandLine(parsed_command_line,
++                                                            bounds, show_state);
++  }
+ }
+ 
+ namespace internal {

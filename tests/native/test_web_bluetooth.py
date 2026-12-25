@@ -111,6 +111,8 @@ def test_web_bluetooth_does_not_reach_the_hosts_adapter(binary: Path, fake_bluez
             page.route("https://bluetooth.test/", lambda route: route.fulfill(body="<title>bt</title>",
                                                                               content_type="text/html"))
             page.goto("https://bluetooth.test/")
+            # requestDevice() wants a user gesture, and an evaluation's own ends with it (0053).
+            page.mouse.click(10, 10)
             answers = page.evaluate(PROBE)
         finally:
             browser.close()

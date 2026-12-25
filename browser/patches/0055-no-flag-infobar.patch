@@ -1,0 +1,31 @@
+diff --git a/chrome/browser/ui/startup/infobar_utils.cc b/chrome/browser/ui/startup/infobar_utils.cc
+--- a/chrome/browser/ui/startup/infobar_utils.cc
++++ b/chrome/browser/ui/startup/infobar_utils.cc
+@@ -73,22 +73,11 @@
+ 
+ namespace {
+ bool ShouldShowBadFlagsSecurityWarnings() {
+-#if !BUILDFLAG(IS_CHROMEOS)
+-  PrefService* local_state = g_browser_process->local_state();
+-  if (!local_state) {
+-    return true;
+-  }
+-
+-  const auto* pref = local_state->FindPreference(
+-      prefs::kCommandLineFlagSecurityWarningsEnabled);
+-  CHECK(pref, base::NotFatalUntil::M162);
+-
+-  // The warnings can only be disabled by policy. Default to show warnings.
+-  if (pref->IsManaged()) {
+-    return pref->GetValue()->GetBool();
+-  }
+-#endif
+-  return true;
++  // CAMOUWOLF: answered as the CommandLineFlagSecurityWarningsEnabled policy
++  // answers when off. The launcher's own switches (--host-resolver-rules under
++  // a SOCKS proxy) are on the bad-flags list, and the bar takes its height from
++  // the page; a person's Chrome has none of them and shows no bar.
++  return false;
+ }
+ 
+ // This is a separate function to avoid accidentally reading the switch from

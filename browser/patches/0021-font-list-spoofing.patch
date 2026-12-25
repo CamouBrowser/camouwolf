@@ -1,11 +1,10 @@
 diff --git a/third_party/blink/renderer/core/css/css_font_selector_base.h b/third_party/blink/renderer/core/css/css_font_selector_base.h
 --- a/third_party/blink/renderer/core/css/css_font_selector_base.h
 +++ b/third_party/blink/renderer/core/css/css_font_selector_base.h
-@@ -46,6 +46,26 @@
+@@ -36,6 +36,36 @@
  
-   AtomicString FamilyNameFromSettings(const FontDescription&,
-                                       const FontFamily& generic_family_name);
-+
+   void Trace(Visitor*) const override;
+ 
 +  // CAMOUWOLF: whether the identity claims this family is installed.
 +  //
 +  // The installed-font SET is the highest-entropy fingerprint a page can read
@@ -22,8 +21,27 @@ diff --git a/third_party/blink/renderer/core/css/css_font_selector_base.h b/thir
 +  // came from a CSS generic keyword or from a name the page chose.
 +  //
 +  // Returns true (allow) when the launch carried no font list, so an
-+  // unconfigured build behaves exactly like upstream Chromium.
++  // unconfigured build behaves exactly like upstream Chromium. Public for
++  // LocalFontFaceSource, whose local() lookup goes past the selector.
 +  static bool CamouwolfFamilyInstalled(const FontFamily& family);
++
++  // CAMOUWOLF: whether a family name resolves for the identity: it is claimed,
++  // or, on a Linux identity, the face fontconfig serves for it is of a claimed
++  // family, as a real Linux machine serves Arial as Liberation Sans. Consolas,
++  // unclaimed, is served as Consolas and so does not resolve; Windows and
++  // macOS have no such substitution.
++  static bool CamouwolfFamilyResolves(const FontDescription&,
++                                      const FontFamily& family);
++  // Whether `face` (null: none) is of a family the identity claims.
++  static bool CamouwolfFaceClaimed(const SimpleFontData* face);
++
+  protected:
+   // TODO(crbug.com/383860): We should get rid of `IsAlive()` once lifetime
+   // issue of `CSSFontSelector` is solved. It will be alive after `TreeScope`
+@@ -46,6 +76,7 @@
+ 
+   AtomicString FamilyNameFromSettings(const FontDescription&,
+                                       const FontFamily& generic_family_name);
 +
    Member<FontFaceCache> font_face_cache_;
    GenericFontFamilySettings generic_font_family_settings_;
@@ -31,13 +49,14 @@ diff --git a/third_party/blink/renderer/core/css/css_font_selector_base.h b/thir
 diff --git a/third_party/blink/renderer/core/css/css_font_selector_base.cc b/third_party/blink/renderer/core/css/css_font_selector_base.cc
 --- a/third_party/blink/renderer/core/css/css_font_selector_base.cc
 +++ b/third_party/blink/renderer/core/css/css_font_selector_base.cc
-@@ -4,6 +4,14 @@
+@@ -4,15 +4,106 @@
  
  #include "third_party/blink/renderer/core/css/css_font_selector_base.h"
  
 +#include <algorithm>  // CAMOUWOLF
 +#include <cctype>     // CAMOUWOLF
 +#include <string>     // CAMOUWOLF
++#include <string_view>  // CAMOUWOLF
 +#include <vector>     // CAMOUWOLF
 +
 +#include "base/containers/flat_set.h"  // CAMOUWOLF
@@ -46,7 +65,11 @@ diff --git a/third_party/blink/renderer/core/css/css_font_selector_base.cc b/thi
  #include "build/build_config.h"
  #include "third_party/blink/renderer/core/css/css_segmented_font_face.h"
  #include "third_party/blink/renderer/core/frame/web_feature.h"
-@@ -14,6 +22,58 @@
+ #include "third_party/blink/renderer/platform/fonts/font_cache.h"
++#include "third_party/blink/renderer/platform/fonts/simple_font_data.h"  // CAMOUWOLF
++#include "third_party/skia/include/core/SkString.h"  // CAMOUWOLF
+ #include "third_party/blink/renderer/platform/instrumentation/use_counter.h"
+ #include "third_party/blink/renderer/platform/scheduler/public/post_cross_thread_task.h"
  #include "third_party/blink/renderer/platform/wtf/cross_thread_functional.h"
  
  namespace blink {
@@ -83,6 +106,34 @@ diff --git a/third_party/blink/renderer/core/css/css_font_selector_base.cc b/thi
 +}  // namespace
 +
 +// static
++// static
++bool CSSFontSelectorBase::CamouwolfFamilyResolves(
++    const FontDescription& font_description,
++    const FontFamily& family) {
++  if (CamouwolfFamilyInstalled(family)) {
++    return true;
++  }
++  static const bool linux_identity = base::CamouwolfConfig::Get()
++                                         .GetString("navigator.platform")
++                                         .value_or("Linux")
++                                         .starts_with("Linux");
++  return linux_identity && CamouwolfFaceClaimed(FontCache::Get().GetFontData(
++                               font_description, family.FamilyName()));
++}
++
++// static
++bool CSSFontSelectorBase::CamouwolfFaceClaimed(const SimpleFontData* face) {
++  if (!face) {
++    return false;
++  }
++  SkString family;
++  face->PlatformData().Typeface()->getFamilyName(&family);
++  const AtomicString name =
++      AtomicString::FromUtf8(std::string_view(family.c_str(), family.size()));
++  return CamouwolfFamilyInstalled(
++      FontFamily(name, FontFamily::Type::kFamilyName));
++}
++
 +bool CSSFontSelectorBase::CamouwolfFamilyInstalled(const FontFamily& family) {
 +  // A CSS generic keyword (serif, sans-serif, monospace, cursive, fantasy,
 +  // system-ui, math) is not an installed face — it is a request for whatever
@@ -105,15 +156,15 @@ diff --git a/third_party/blink/renderer/core/css/css_font_selector_base.cc b/thi
  
  AtomicString CSSFontSelectorBase::FamilyNameFromSettings(
      const FontDescription& font_description,
-@@ -26,6 +86,13 @@
+@@ -25,6 +116,13 @@
  bool CSSFontSelectorBase::IsPlatformFamilyMatchAvailable(
      const FontDescription& font_description,
      const FontFamily& passed_family) {
-+  // CAMOUWOLF: the direct presence oracle — document.fonts.check() and
-+  // @font-face src:local() both land here. Answering it from the platform
-+  // while the measurement path is filtered would let a page find a font it
-+  // cannot render, which is a sharper signal than either answer alone.
-+  if (!CamouwolfFamilyInstalled(passed_family)) {
++  // CAMOUWOLF: the direct presence oracle — document.fonts.check() lands
++  // here, and FontFallbackList asks it before looking a family up by name.
++  // Answering it from the platform while the measurement path is filtered
++  // would let a page find a font it cannot render.
++  if (!CamouwolfFamilyResolves(font_description, passed_family)) {
 +    return false;
 +  }
    AtomicString family = FamilyNameFromSettings(font_description, passed_family);
@@ -122,7 +173,7 @@ diff --git a/third_party/blink/renderer/core/css/css_font_selector_base.cc b/thi
 diff --git a/third_party/blink/renderer/core/css/css_font_selector.cc b/third_party/blink/renderer/core/css/css_font_selector.cc
 --- a/third_party/blink/renderer/core/css/css_font_selector.cc
 +++ b/third_party/blink/renderer/core/css/css_font_selector.cc
-@@ -243,6 +243,19 @@
+@@ -244,6 +244,19 @@
      }
    }
  
@@ -135,7 +186,7 @@ diff --git a/third_party/blink/renderer/core/css/css_font_selector.cc b/third_pa
 +  //
 +  // Placed AFTER the @font-face lookup, so a web font the page downloaded is
 +  // untouched: that is a font the page shipped, not evidence about this host.
-+  if (!CamouwolfFamilyInstalled(font_family)) {
++  if (!CamouwolfFamilyResolves(request_description, font_family)) {
 +    return nullptr;
 +  }
 +
@@ -158,10 +209,70 @@ diff --git a/third_party/blink/renderer/core/css/offscreen_font_selector.cc b/th
 +  //
 +  // Placed AFTER the @font-face lookup, so a web font the page downloaded is
 +  // untouched: that is a font the page shipped, not evidence about this host.
-+  if (!CamouwolfFamilyInstalled(font_family)) {
++  if (!CamouwolfFamilyResolves(font_description, font_family)) {
 +    return nullptr;
 +  }
 +
    // Try to return the correct font based off our settings, in case we were
    // handed the generic font family name.
    AtomicString settings_family_name =
+diff --git a/third_party/blink/renderer/core/css/local_font_face_source.cc b/third_party/blink/renderer/core/css/local_font_face_source.cc
+--- a/third_party/blink/renderer/core/css/local_font_face_source.cc
++++ b/third_party/blink/renderer/core/css/local_font_face_source.cc
+@@ -8,6 +8,7 @@
+ #include "build/build_config.h"
+ #include "third_party/blink/renderer/core/css/css_custom_font_data.h"
+ #include "third_party/blink/renderer/core/css/css_font_face.h"
++#include "third_party/blink/renderer/core/css/css_font_selector_base.h"  // CAMOUWOLF
+ #include "third_party/blink/renderer/core/probe/core_probes.h"
+ #include "third_party/blink/renderer/platform/fonts/bitmap_glyphs_block_list.h"
+ #include "third_party/blink/renderer/platform/fonts/font_cache.h"
+@@ -22,6 +23,22 @@
+ 
+ namespace blink {
+ 
++namespace {
++
++// CAMOUWOLF: local() names a face ("Consolas Bold", "Consolas-Bold"), not a
++// family, so the identity's font list is checked against the family the
++// lookup resolved; a face of a family the identity lacks is not installed.
++bool CamouwolfLocalFaceClaimed(const FontDescription& font_description,
++                               const String& font_name) {
++  const AtomicString name(font_name);
++  return CSSFontSelectorBase::CamouwolfFamilyInstalled(
++             FontFamily(name, FontFamily::Type::kFamilyName)) ||
++         CSSFontSelectorBase::CamouwolfFaceClaimed(FontCache::Get().GetFontData(
++             font_description, name, AlternateFontName::kLocalUniqueFace));
++}
++
++}  // namespace
++
+ LocalFontFaceSource::LocalFontFaceSource(CSSFontFace* css_font_face,
+                                          FontSelector* font_selector,
+                                          const String& font_name)
+@@ -45,7 +62,8 @@
+   // TODO(crbug.com/1025945): Properly handle Windows prior to 10 and Android.
+   bool font_available = FontCache::Get().IsPlatformFontUniqueNameMatchAvailable(
+       font_description, font_name_);
+-  return font_available;
++  return font_available &&
++         CamouwolfLocalFaceClaimed(font_description, font_name_);
+ }
+ 
+ const SimpleFontData* LocalFontFaceSource::CreateLoadingFallbackFontData(
+diff --git a/third_party/blink/renderer/platform/fonts/font_fallback_list.cc b/third_party/blink/renderer/platform/fonts/font_fallback_list.cc
+--- a/third_party/blink/renderer/platform/fonts/font_fallback_list.cc
++++ b/third_party/blink/renderer/platform/fonts/font_fallback_list.cc
+@@ -166,7 +166,11 @@
+     const FontData* result =
+         font_selector_->GetFontData(font_description, *curr_family);
+     // Don't query system fonts for empty font family name.
+-    if (!result && !curr_family->FamilyName().empty()) {
++    // CAMOUWOLF: nor for one the selector refused as unclaimed; asking the
++    // system by name here would render the font the identity says it lacks.
++    if (!result && !curr_family->FamilyName().empty() &&
++        font_selector_->IsPlatformFamilyMatchAvailable(font_description,
++                                                       *curr_family)) {
+       result = FontCache::Get().GetFontData(font_description,
+                                             curr_family->FamilyName());
+     }

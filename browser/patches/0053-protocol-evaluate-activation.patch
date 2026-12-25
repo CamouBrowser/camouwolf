@@ -1,0 +1,108 @@
+diff --git a/third_party/blink/renderer/core/inspector/thread_debugger_common_impl.h b/third_party/blink/renderer/core/inspector/thread_debugger_common_impl.h
+--- a/third_party/blink/renderer/core/inspector/thread_debugger_common_impl.h
++++ b/third_party/blink/renderer/core/inspector/thread_debugger_common_impl.h
+@@ -9,6 +9,7 @@
+ 
+ #include "base/memory/raw_ptr.h"
+ #include "third_party/blink/renderer/platform/bindings/thread_debugger.h"
++#include "third_party/blink/renderer/platform/heap/persistent.h"
+ #include "third_party/blink/renderer/platform/timer.h"
+ #include "third_party/blink/renderer/platform/wtf/forward.h"
+ #include "third_party/blink/renderer/platform/wtf/vector.h"
+@@ -16,6 +17,7 @@
+ namespace blink {
+ 
+ class ExecutionContext;
++class LocalFrame;
+ class SourceLocation;
+ 
+ // Implementation class of "ThreadDebugger" that is an abstract class in
+@@ -76,6 +78,7 @@
+  private:
+   // V8InspectorClient implementation.
+   void beginUserGesture() override;
++  void endUserGesture() override;
+   std::unique_ptr<v8_inspector::DeepSerializationResult> deepSerialize(
+       v8::Local<v8::Value> v8_value,
+       int max_depth,
+@@ -123,6 +126,13 @@
+   Vector<std::unique_ptr<TaskRunnerTimer<ThreadDebuggerCommonImpl>>> timers_;
+   Vector<v8_inspector::V8InspectorClient::TimerCallback> timer_callbacks_;
+   Vector<void*> timer_data_;
++
++  // Camouwolf: the main frame's activation before a protocol evaluation with
++  // userGesture, put back when it ends.
++  WeakPersistent<LocalFrame> gesture_frame_;
++  bool gesture_had_sticky_ = false;
++  bool gesture_had_transient_ = false;
++  int gesture_depth_ = 0;
+ };
+ 
+ }  // namespace blink
+diff --git a/third_party/blink/renderer/core/inspector/thread_debugger_common_impl.cc b/third_party/blink/renderer/core/inspector/thread_debugger_common_impl.cc
+--- a/third_party/blink/renderer/core/inspector/thread_debugger_common_impl.cc
++++ b/third_party/blink/renderer/core/inspector/thread_debugger_common_impl.cc
+@@ -9,7 +9,9 @@
+ #include "base/check.h"
+ #include "base/rand_util.h"
+ #include "gin/public/gin_embedders.h"
++#include "third_party/blink/public/mojom/frame/frame.mojom-blink.h"
+ #include "third_party/blink/public/mojom/frame/user_activation_notification_type.mojom-blink.h"
++#include "third_party/blink/public/mojom/frame/user_activation_update_types.mojom-blink.h"
+ #include "third_party/blink/renderer/bindings/core/v8/script_evaluation_result.h"
+ #include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_core.h"
+ #include "third_party/blink/renderer/bindings/core/v8/v8_blob.h"
+@@ -35,6 +37,7 @@
+ #include "third_party/blink/renderer/core/dom/node_list.h"
+ #include "third_party/blink/renderer/core/dom/shadow_root.h"
+ #include "third_party/blink/renderer/core/frame/local_dom_window.h"
++#include "third_party/blink/renderer/core/frame/local_frame.h"
+ #include "third_party/blink/renderer/core/html/html_collection.h"
+ #include "third_party/blink/renderer/core/html/html_frame_owner_element.h"
+ #include "third_party/blink/renderer/core/inspector/console_message.h"
+@@ -164,9 +167,43 @@
+ // TODO(mustaq): Is it tied to a specific user action? https://crbug.com/826293
+ void ThreadDebuggerCommonImpl::beginUserGesture() {
+   auto* window = CurrentDOMWindow(isolate_);
++  LocalFrame* frame = window ? window->GetFrame() : nullptr;
++  // Camouwolf: a main-frame evaluation is active only while it runs, so what
++  // it opens works and page code after it sees the activation it had before.
++  if (gesture_depth_++ == 0) {
++    gesture_frame_ = frame && frame->IsMainFrame() ? frame : nullptr;
++    if (gesture_frame_) {
++      gesture_had_sticky_ = frame->HasStickyUserActivation();
++      gesture_had_transient_ = LocalFrame::HasTransientUserActivation(frame);
++    }
++  }
+   LocalFrame::NotifyUserActivation(
+-      window ? window->GetFrame() : nullptr,
+-      mojom::blink::UserActivationNotificationType::kDevTools);
++      frame, mojom::blink::UserActivationNotificationType::kDevTools);
++}
++
++void ThreadDebuggerCommonImpl::endUserGesture() {
++  if (gesture_depth_ == 0 || --gesture_depth_ > 0) {
++    return;
++  }
++  LocalFrame* frame = gesture_frame_.Get();
++  gesture_frame_ = nullptr;
++  if (!frame || !frame->IsAttached() || gesture_had_transient_) {
++    return;
++  }
++  if (gesture_had_sticky_) {
++    LocalFrame::ConsumeTransientUserActivation(frame);
++    return;
++  }
++  // Activation spreads up and to same-origin frames, all under the main frame.
++  for (Frame* node = frame; node; node = node->Tree().TraverseNext(frame)) {
++    node->ClearUserActivation();
++    if (auto* local = DynamicTo<LocalFrame>(node)) {
++      local->SetHadUserInteraction(false);
++    }
++  }
++  frame->GetLocalFrameHostRemote().UpdateUserActivationState(
++      mojom::blink::UserActivationUpdateType::kClearActivation,
++      mojom::blink::UserActivationNotificationType::kNone);
+ }
+ 
+ namespace {

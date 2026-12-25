@@ -1,7 +1,16 @@
 diff --git a/third_party/blink/renderer/core/dom/events/event_target.cc b/third_party/blink/renderer/core/dom/events/event_target.cc
 --- a/third_party/blink/renderer/core/dom/events/event_target.cc
 +++ b/third_party/blink/renderer/core/dom/events/event_target.cc
-@@ -69,6 +69,7 @@
+@@ -30,6 +30,8 @@
+  */
+ 
+ #include "third_party/blink/renderer/core/dom/events/event_target.h"
++
++#include "third_party/abseil-cpp/absl/base/attributes.h"  // CAMOUWOLF
+ 
+ #include <memory>
+ #include <optional>
+@@ -69,6 +71,7 @@
  #include "third_party/blink/renderer/core/scheduler/task_attribution_util.h"
  #include "third_party/blink/renderer/core/timing/event_timing.h"
  #include "third_party/blink/renderer/core/workers/worker_or_worklet_global_scope.h"
@@ -9,7 +18,19 @@ diff --git a/third_party/blink/renderer/core/dom/events/event_target.cc b/third_
  #include "third_party/blink/renderer/platform/bindings/exception_state.h"
  #include "third_party/blink/renderer/platform/bindings/script_forbidden_scope.h"
  #include "third_party/blink/renderer/platform/bindings/source_location.h"
-@@ -871,7 +872,13 @@
+@@ -86,6 +89,11 @@
+ 
+ namespace blink {
+ namespace {
++
++// CAMOUWOLF: a CustomEvent an automation driver dispatches from its DevTools
++// isolated world is the driver's own signalling (Playwright marks every
++// action's target with one), so it reaches only listeners in that world.
++ABSL_CONST_INIT thread_local const Event* driver_world_event = nullptr;
+ 
+ enum PassiveForcedListenerResultType {
+   kPreventDefaultNotCalled,
+@@ -871,13 +879,26 @@
    if (!GetExecutionContext())
      return false;
  
@@ -18,9 +39,39 @@ diff --git a/third_party/blink/renderer/core/dom/events/event_target.cc b/third_
 +  // DevTools isolated world, standing in for the user agent, whose input and
 +  // change events a page always sees as trusted. Page and extension scripts
 +  // run in other worlds and stay untrusted.
-+  event->SetTrusted(DOMWrapperWorld::Current(GetExecutionContext()->GetIsolate())
-+                        .GetWorldType() ==
-+                    DOMWrapperWorld::WorldType::kInspectorIsolated);
++  const bool driver_world =
++      DOMWrapperWorld::Current(GetExecutionContext()->GetIsolate())
++          .GetWorldType() == DOMWrapperWorld::WorldType::kInspectorIsolated;
++  event->SetTrusted(driver_world);
++  const Event* outer_driver_world_event = driver_world_event;
++  if (driver_world && event->InterfaceName() == "CustomEvent") {
++    driver_world_event = event;
++  }
  
    // Return whether the event was cancelled or not to JS not that it
    // might have actually been default handled; so check only against
+   // CanceledByEventHandler.
+-  return DispatchEventInternal(*event) !=
+-         DispatchEventResult::kCanceledByEventHandler;
++  const bool not_canceled = DispatchEventInternal(*event) !=
++                            DispatchEventResult::kCanceledByEventHandler;
++  driver_world_event = outer_driver_world_event;
++  return not_canceled;
+ }
+ 
+ DispatchEventResult EventTarget::DispatchEvent(Event& event) {
+@@ -1081,6 +1102,14 @@
+     }
+ 
+     EventListener* listener = registered_listener->Callback();
++    if (&event == driver_world_event) {  // CAMOUWOLF
++      auto* js_listener = DynamicTo<JSBasedEventListener>(listener);
++      if (!js_listener ||
++          js_listener->GetWorldForInspector().GetWorldType() !=
++              DOMWrapperWorld::WorldType::kInspectorIsolated) {
++        continue;
++      }
++    }
+     // The listener will be retained by Member<EventListener> in the
+     // registeredListener, i and size are updated with the firing event iterator
+     // in case the listener is removed from the listener vector below.

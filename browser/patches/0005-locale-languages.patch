@@ -1,7 +1,7 @@
 diff --git a/third_party/blink/renderer/core/frame/navigator_language.cc b/third_party/blink/renderer/core/frame/navigator_language.cc
 --- a/third_party/blink/renderer/core/frame/navigator_language.cc
 +++ b/third_party/blink/renderer/core/frame/navigator_language.cc
-@@ -4,6 +4,7 @@
+@@ -4,12 +4,26 @@
  
  #include "third_party/blink/renderer/core/frame/navigator_language.h"
  
@@ -9,7 +9,26 @@ diff --git a/third_party/blink/renderer/core/frame/navigator_language.cc b/third
  #include "services/network/public/cpp/features.h"
  #include "third_party/blink/renderer/core/probe/core_probes.h"
  #include "third_party/blink/renderer/platform/language.h"
-@@ -66,6 +67,37 @@
+ #include "third_party/blink/renderer/platform/wtf/text/string_builder.h"
+ 
+ namespace blink {
++
++namespace {
++
++// The identity is adopted before Blink starts and never changes afterwards, so
++// the key's presence is read once: a config lookup on every read cost
++// navigator.language a bucket against stock (cost.worker/calls/nav.language).
++bool ConfiguredLanguages() {
++  static const bool present =
++      base::CamouwolfConfig::Get().Has("navigator.languages");
++  return present;
++}
++
++}  // namespace
+ 
+ Vector<String> ParseAndSanitize(const String& accept_languages) {
+   Vector<String> languages = accept_languages.SplitSkippingEmpty(',');
+@@ -66,6 +80,37 @@
  }
  
  void NavigatorLanguage::EnsureUpdatedLanguage() {
@@ -27,9 +46,9 @@ diff --git a/third_party/blink/renderer/core/frame/navigator_language.cc b/third
 +  //
 +  // The rebuild is gated on languages_dirty_, so the std::vector round-trip
 +  // happens once per invalidation, not once per property read.
-+  const base::CamouwolfConfig& kcfg = base::CamouwolfConfig::Get();
-+  if (kcfg.Has("navigator.languages")) {
++  if (ConfiguredLanguages()) {
 +    if (languages_dirty_ || languages_.empty()) {
++      const base::CamouwolfConfig& kcfg = base::CamouwolfConfig::Get();
 +      Vector<String> configured;
 +      for (const std::string& tag : kcfg.GetStringList("navigator.languages")) {
 +        configured.push_back(String::FromUtf8(tag));
