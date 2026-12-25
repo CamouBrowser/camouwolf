@@ -16,9 +16,11 @@ its parts agree, and hands it to the browser. The browser answers with it from
 C++, so a page sees one consistent machine and no injected script.
 
 **Under active development.** Camouwolf is working to reach the standard
-Camoufox holds; expect gaps and breaking changes until it does. Only Linux
-x86_64 is built; `python3 -m ci.targets` lists the other targets and why each is
-off.
+Camoufox holds; expect gaps and breaking changes until it does.
+
+**Platforms.** Every release carries Linux (x86_64, arm64), Windows (x86_64,
+i686) and macOS (x86_64, arm64) builds, and `camouwolf fetch` picks yours. The
+test suites run on the Linux x86_64 build only.
 
 **It claims Chromium, not Chrome.** The browser sends Chromium's own brand list
 (`Chromium` and one GREASE entry) and offers only local speech voices. Emulating

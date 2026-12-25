@@ -22,17 +22,16 @@ toolchain hooks and sysroots on top of the host's.
 A release builds the six targets camoufox releases (`ci/tribal-rules.yml`:
 `releases-match-camoufox`); `ci/targets.py` lists them and `release.yml`'s
 matrix follows it. A target is switched off there, with its reason, only while
-its build is broken. Every target but linux x86_64 is first built by the
-release run itself.
+its build is broken.
 
-| Target | Series applies | `chrome` links | Runs on its OS |
-|---|---|---|---|
-| linux x86_64 | yes | yes | yes |
-| linux arm64 | yes | not yet | not yet |
-| windows x86_64 | yes | not yet | not yet |
-| windows i686 | yes | not yet | not yet |
-| macos x86_64 | yes | not yet | not yet |
-| macos arm64 | yes | not yet | not yet |
+| Target | Released since | Test suites run on it |
+|---|---|---|
+| linux x86_64 | 158.0.8127.36-alpha.1 | yes |
+| linux arm64 | 158.0.8127.36-alpha.2 | no |
+| windows x86_64 | 158.0.8127.36-alpha.2 | no |
+| windows i686 | 158.0.8127.36-alpha.2 | no |
+| macos x86_64 | 158.0.8127.36-alpha.2 | no |
+| macos arm64 | 158.0.8127.36-alpha.2 | no |
 
 ## Linux arm64
 
