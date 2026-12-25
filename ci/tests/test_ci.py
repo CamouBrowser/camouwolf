@@ -292,6 +292,57 @@ def test_the_launchers_wait_for_a_browser_release_that_failed() -> None:
         assert "!inputs.browser" in skip, gate
 
 
+def test_signed_executables_replace_theirs_and_every_other_entry_is_kept(tmp_path: Path) -> None:
+    def entry(name: str, mode: int) -> zipfile.ZipInfo:
+        info = zipfile.ZipInfo(name, date_time=(2026, 11, 1, 12, 0, 0))
+        info.create_system = 3
+        info.external_attr = mode << 16
+        info.compress_type = zipfile.ZIP_DEFLATED
+        return info
+
+    package = tmp_path / "camouwolf-win.x86_64.zip"
+    with zipfile.ZipFile(package, "w") as z:
+        z.writestr(entry("camouwolf/camouwolf.exe", 0o100755), b"unsigned exe")
+        z.writestr(entry("camouwolf/chrome.dll", 0o100644), b"unsigned dll")
+        z.writestr(entry("camouwolf/version.json", 0o100644), b"{}")
+    before = {i.filename: i for i in zipfile.ZipFile(package).infolist()}
+
+    out = tmp_path / "pe"
+    release.main(["pe-extract", "--zip", str(package), "--dir", str(out)])
+    signed = {"camouwolf/camouwolf.exe": b"signed exe", "camouwolf/chrome.dll": b"signed dll"}
+    assert {p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()} == set(signed)
+    for name, data in signed.items():
+        (out / name).write_bytes(data)
+    release.main(["pe-replace", "--zip", str(package), "--dir", str(out)])
+
+    assert run_build.checksum_ok(package)
+    with zipfile.ZipFile(package) as z:
+        assert [i.filename for i in z.infolist()] == list(before)
+        assert z.read("camouwolf/version.json") == b"{}"
+        for name, data in signed.items():
+            assert z.read(name) == data
+        for info in z.infolist():
+            assert info.external_attr == before[info.filename].external_attr
+
+
+def test_a_package_without_executables_is_refused(tmp_path: Path) -> None:
+    package = tmp_path / "camouwolf-lin.x86_64.zip"
+    with zipfile.ZipFile(package, "w") as z:
+        z.writestr("camouwolf/camouwolf", b"elf")
+    with pytest.raises(SystemExit):
+        release.main(["pe-extract", "--zip", str(package), "--dir", str(tmp_path / "pe")])
+
+
+def test_a_configured_signing_job_must_pass_before_the_browser_is_published() -> None:
+    jobs = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "release.yml").read_text())["jobs"]
+    assert "vars.ARTIFACT_SIGNING_ACCOUNT != ''" in jobs["sign-windows"]["if"]
+    windows = {t.arch for t in targets.TARGETS.values() if t.os == "windows" and t.enabled}
+    assert set(jobs["sign-windows"]["strategy"]["matrix"]["arch"]) == windows
+    publish = jobs["publish-browser"]
+    assert "sign-windows" in publish["needs"]
+    assert "needs.sign-windows.result == 'success'" in publish["if"]
+
+
 def test_archive_name_matches_the_packaging_script() -> None:
     script = (REPO_ROOT / "scripts" / "release-camouwolf.sh").read_text()
     assert 'ARCHIVE="${PREFIX}-${OS_SHORT}.${ARCH}.zip"' in script
@@ -805,3 +856,11 @@ def test_a_published_build_is_compiled_by_the_run_that_publishes_it() -> None:
     build = yaml.safe_load((workflows / "build-browser.yml").read_text())
     # yaml reads the `on:` key as True.
     assert build[True]["workflow_call"]["inputs"]["reuse"]["default"] is False
+
+
+def test_a_package_with_a_path_outside_it_is_refused(tmp_path: Path) -> None:
+    package = tmp_path / "win.zip"
+    with zipfile.ZipFile(package, "w") as z:
+        z.writestr("../outside.exe", b"pe")
+    with pytest.raises(SystemExit):
+        release.main(["pe-extract", "--zip", str(package), "--dir", str(tmp_path / "pe")])
