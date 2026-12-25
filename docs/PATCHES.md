@@ -782,6 +782,7 @@ Datagrams between two peers on this host still flow: a send to the identity
 address goes to loopback, and loopback sources come back as the identity
 address. That holds for a socket on the wildcard too, which is every socket a
 page without capture permission opens (`test_webrtc_proxied.py`).
+`test_webrtc_interrupted.py` cuts all of it off at random moments.
 
 The launcher writes the exit IP from `geoip` to `webrtc:ipv4` or `webrtc:ipv6`
 for a proxied launch. A proxied context without either key has no network and

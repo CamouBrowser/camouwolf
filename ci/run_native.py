@@ -40,7 +40,7 @@ FILES = {
     "rules": ["test_tribal_rules.py"],
     "browser": ["test_no_leaks.py", "test_crash_recovery.py", "test_canvas_readback.py", "test_canvas_farbling.py", "test_webgl_timing.py", "test_webgl_samples.py",
                 "test_widevine.py", "test_http_proxy_auth.py", "test_protocol_activation.py", "test_webrtc_policy.py", "test_webrtc_proxied.py", "test_http3_proxied.py", "test_launch_behaviour.py",
-                "test_web_bluetooth.py", "test_inspector_invisible.py", "test_console_cost.py", "test_fullscreen_driven.py", "test_no_flag_infobar.py", "test_error_stack_cost.py", "test_headless_glyph_positioning.py", "test_headless_permission_prompt.py", "test_headless_fullscreen.py", "test_protocol_navigation_focus.py", "test_screen_getter_cost.py", "test_unclaimed_fonts.py", "test_webauthn_capabilities.py", "test_driver_world_events.py", "test_protocol_input_interrupted.py", "test_http3_interrupted.py"],
+                "test_web_bluetooth.py", "test_inspector_invisible.py", "test_console_cost.py", "test_fullscreen_driven.py", "test_no_flag_infobar.py", "test_error_stack_cost.py", "test_headless_glyph_positioning.py", "test_headless_permission_prompt.py", "test_headless_fullscreen.py", "test_protocol_navigation_focus.py", "test_screen_getter_cost.py", "test_unclaimed_fonts.py", "test_webauthn_capabilities.py", "test_driver_world_events.py", "test_protocol_input_interrupted.py", "test_http3_interrupted.py", "test_webrtc_interrupted.py"],
 }
 
 
