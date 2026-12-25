@@ -257,3 +257,21 @@
 # getClientCapabilities() and its two older questions answered as the host:
 # Linux's payment extension and Windows Hello, whatever the identity's OS.
 0061-webauthn-capabilities.patch
+
+# --- protocol text is pasted, shifted keys hold Shift ---------------------------
+# A person enters a whole string by pasting it: Playwright's fill() and
+# insertText() go down as the paste shortcut, the page's own paste runs on the
+# text, and the shortcut comes up, as Camoucat does. A shifted character gets
+# Shift around it.
+0062-protocol-paste-and-shift.patch
+
+# --- protocol mouse points are device pixels -----------------------------------
+# A mouse moves in device pixels and never reports the pixel it is on again
+# (except on macOS), as in Camoucat.
+0063-protocol-device-pixels.patch
+
+# --- protocol moves are coalesced ----------------------------------------------
+# A move is sent 8 ms after the last, as a 125 Hz mouse reports, and answered
+# once queued, so the page coalesces a client's moves as a real mouse's; the
+# session holds other commands until the page has it, as in Camoucat.
+0064-protocol-move-coalescing.patch

@@ -1,0 +1,46 @@
+diff --git a/content/browser/devtools/protocol/input_handler.cc b/content/browser/devtools/protocol/input_handler.cc
+--- a/content/browser/devtools/protocol/input_handler.cc
++++ b/content/browser/devtools/protocol/input_handler.cc
+@@ -1414,6 +1414,29 @@
+       !widget_host->GetInputEventRouter() || !widget_host->GetView()) {
+     callback->sendFailure(Response::InternalError());
+     return;
++  }
++
++  // CAMOUWOLF: a mouse moves in device pixels, so the point is the device
++  // pixel the client's point falls in: whole CSS pixels at a scale of 1, where
++  // Playwright sends an element's fractional centre. A Windows or Linux mouse
++  // never reports the pixel it is on again, as Playwright's click does after
++  // its hover; a macOS one does (Camoucat's measurements).
++  if (const auto platform =
++          base::CamouwolfConfig::Get().GetString("navigator.platform")) {
++    const float scale = widget_host->GetView()->GetDeviceScaleFactor();
++    const gfx::PointF asked = event->PositionInWidget();
++    const gfx::PointF point(std::floor(asked.x() * scale) / scale,
++                            std::floor(asked.y() * scale) / scale);
++    event->SetPositionInWidget(point);
++    event->SetPositionInScreen(point);
++    if (!is_wheel_event) {
++      if (event->GetType() == blink::WebInputEvent::Type::kMouseMove &&
++          *platform != "MacIntel" && camouwolf_pointer_ == point) {
++        callback->sendSuccess();
++        return;
++      }
++      camouwolf_pointer_ = point;
++    }
+   }
+ 
+   auto findWidgetAndDispatchEvent = base::BindOnce(
+diff --git a/content/browser/devtools/protocol/input_handler.h b/content/browser/devtools/protocol/input_handler.h
+--- a/content/browser/devtools/protocol/input_handler.h
++++ b/content/browser/devtools/protocol/input_handler.h
+@@ -363,6 +363,9 @@
+   const bool allow_file_access_;
+   const bool allow_sending_input_to_browser_ = false;
+   std::set<int> pointer_ids_;
++  // CAMOUWOLF: where the last mouse event put the pointer, in the root
++  // widget (HandleMouseEvent).
++  std::optional<gfx::PointF> camouwolf_pointer_;
+   std::unique_ptr<SyntheticPointerDriver> synthetic_pointer_driver_;
+   base::flat_map<blink::PointerId, blink::WebTouchPoint> touch_points_;
+   base::WeakPtrFactory<InputHandler> weak_factory_{this};

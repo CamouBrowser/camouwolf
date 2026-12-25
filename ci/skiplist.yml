@@ -68,3 +68,34 @@ skip:
     reason: >-
       Loads a page that calls window.open() on load, with no user gesture; the
       popup blocker is on, so no popup arrives.
+
+  # --- driven input has a device's shape ---------------------------------------
+  #
+  # The browser gives each driven event the shape the claimed OS's device gives
+  # it, as Camoucat does (ci/tribal-rules.yml,
+  # driven-input-is-shaped-by-the-browser): inserted text is pasted, a shifted
+  # character holds Shift, and a wheel call is one notch. Upstream asserts the
+  # raw events Playwright sends.
+  - test: tests/async/test_keyboard.py::test_should_only_emit_input_event
+    reason: >-
+      Asserts keyboard.insert_text("hello world") fires one `input` event and
+      no key events, which no person's input does; the paste shortcut's keys
+      come with it.
+  - test: tests/async/test_keyboard.py::test_should_send_a_character_with_send_character
+    reason: >-
+      Asserts insert_text("a") still inserts after the page cancels every
+      keydown. A paste shortcut whose keydown is cancelled pastes nothing, in
+      stock Chrome as here.
+  - test: tests/async/test_keyboard.py::test_should_send_proper_codes_while_typing
+    reason: >-
+      Asserts type("!") dispatches the character alone with shiftKey false
+      throughout. Typing "!" on a US layout takes Shift, so Shift goes down
+      before it and up after it, and the character's events carry shiftKey.
+  - test: tests/async/test_keyboard.py::test_should_press_plus
+    reason: >-
+      The same Shift, reached through keyboard.press("+") rather than type().
+  - test: tests/async/test_input.py::test_wheel_should_work
+    reason: >-
+      Asserts mouse.wheel(0, 100) arrives as one precise wheel event of deltaY
+      100. A mouse wheel cannot produce that: stock Chromium on Linux gets
+      deltaY 120 a notch, and each 100 px of the call is a notch (0038).

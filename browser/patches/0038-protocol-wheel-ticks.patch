@@ -9,36 +9,87 @@ diff --git a/content/browser/devtools/protocol/input_handler.cc b/content/browse
  #include "base/check.h"
  #include "base/check_deref.h"
  #include "base/functional/bind.h"
-@@ -425,6 +426,24 @@
+@@ -425,6 +426,45 @@
    return drop_data;
  }
  
-+// CAMOUWOLF: wheelDelta is ticks * 120 and a page compares it with deltaY, so
-+// count ticks in the pixels a tick scrolls on the OS navigator.platform claims:
-+// 100 on Windows (web_input_event_builders_win.cc), kScrollbarPixelsPerCocoaTick
-+// on macOS, Aura's kWheelDelta on Linux. Stock CDP sends one tick a call.
-+// Blink divides both by devicePixelRatio, so ticks come from the scaled delta.
-+void CamouwolfNativeWheelTicks(blink::WebMouseWheelEvent& event) {
++// CAMOUWOLF: a mouse wheel turns in notches, so a protocol wheel event is one
++// notched-mouse event of the OS navigator.platform claims, as in Camoucat: 100
++// CSS px of the request is a notch (nearest, at least one on an axis that
++// moves), and a notch is what that OS's native builder gives: 100 px on
++// Windows (web_input_event_builders_win.cc), a 40 px line on macOS
++// (kScrollbarPixelsPerCocoaTick, which counts lines of 40 px), Aura's
++// kWheelDelta on Linux. It is not precise, so the page scrolls as for a wheel,
++// and it carries no phase: the view adds the phases a native wheel gets.
++// Returns false, keeping upstream's event, for a launch with no config.
++bool CamouwolfNativeWheelNotches(blink::WebMouseWheelEvent& event,
++                                 double css_delta_x,
++                                 double css_delta_y) {
 +  const auto platform =
 +      base::CamouwolfConfig::Get().GetString("navigator.platform");
-+  if (!platform) {
-+    return;
++  if (!platform || (css_delta_x == 0 && css_delta_y == 0)) {
++    return false;
 +  }
-+  const double pixels_per_tick = *platform == "Win32"      ? 100.0
-+                                 : *platform == "MacIntel" ? 40.0
-+                                                           : 120.0;
-+  event.wheel_ticks_x = event.delta_x / pixels_per_tick;
-+  event.wheel_ticks_y = event.delta_y / pixels_per_tick;
++  const bool mac = *platform == "MacIntel";
++  const double pixels_per_notch = *platform == "Win32" ? 100.0
++                                  : mac                ? 40.0
++                                                       : 120.0;
++  const double css_per_notch = mac ? 40.0 : 100.0;
++  auto notches = [&](double css) {
++    if (css == 0) {
++      return 0.0;
++    }
++    // A positive delta scrolls down or right; the wheel's delta is the other way.
++    return -std::copysign(
++        std::max(1.0, std::round(std::abs(css) / css_per_notch)), css);
++  };
++  event.wheel_ticks_x = notches(css_delta_x);
++  event.wheel_ticks_y = notches(css_delta_y);
++  event.delta_x = event.wheel_ticks_x * pixels_per_notch;
++  event.delta_y = event.wheel_ticks_y * pixels_per_notch;
++  event.delta_units = ui::ScrollGranularity::kScrollByPixel;
++  event.phase = blink::WebMouseWheelEvent::kPhaseNone;
++  return true;
 +}
 +
  base::expected<std::unique_ptr<blink::WebMouseEvent>, protocol::Response>
  CreateWebMouseEvent(const std::string& event_type,
                      double x,
-@@ -490,6 +509,7 @@
+@@ -490,6 +530,7 @@
      }
      wheel_event->phase = blink::WebMouseWheelEvent::kPhaseBegan;
      wheel_event->delta_units = ui::ScrollGranularity::kScrollByPrecisePixel;
-+    CamouwolfNativeWheelTicks(*wheel_event);
++    CamouwolfNativeWheelNotches(*wheel_event, delta_x.value(), delta_y.value());
      wheel_event->dispatch_type = blink::WebInputEvent::DispatchType::kBlocking;
      mouse_event = std::move(wheel_event);
    } else {
+@@ -724,7 +765,18 @@
+     // This may destroy the injector if the events get discarded.
+     base::WeakPtr<InputHandler::InputInjector> weak_this =
+         weak_ptr_factory_.GetWeakPtr();
+-    widget_host_->ForwardWheelEvent(*wheel_event);
++    // CAMOUWOLF: a notched wheel event (CamouwolfNativeWheelNotches) goes
++    // through the view, which latches it with the notches before it and ends
++    // the scroll after a pause, as for a native one.
++    const bool native_phases =
++        wheel_event->phase == blink::WebMouseWheelEvent::kPhaseNone &&
++        widget_host_->GetView();
++    if (native_phases) {
++      widget_host_->GetView()->ProcessMouseWheelEvent(*wheel_event,
++                                                      ui::LatencyInfo());
++    } else {
++      widget_host_->ForwardWheelEvent(*wheel_event);
++    }
+     if (!weak_this) {
+       return;
+     }
+@@ -732,6 +784,9 @@
+       pending_mouse_callbacks_.back()->sendSuccess();
+       pending_mouse_callbacks_.pop_back();
+       MaybeSelfDestruct();
++      return;
++    }
++    if (native_phases) {
+       return;
+     }
+ 
