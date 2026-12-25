@@ -1,7 +1,7 @@
 diff --git a/content/browser/devtools/protocol/input_handler.cc b/content/browser/devtools/protocol/input_handler.cc
 --- a/content/browser/devtools/protocol/input_handler.cc
 +++ b/content/browser/devtools/protocol/input_handler.cc
-@@ -23,6 +23,7 @@
+@@ -27,6 +27,7 @@
  #include "base/strings/stringprintf.h"
  #include "base/strings/utf_string_conversions.h"
  #include "base/task/single_thread_task_runner.h"
@@ -9,18 +9,24 @@ diff --git a/content/browser/devtools/protocol/input_handler.cc b/content/browse
  #include "base/trace_event/trace_event.h"
  #include "base/types/expected.h"
  #include "components/input/render_widget_host_input_event_router.h"
-@@ -697,7 +698,10 @@
+@@ -822,7 +823,16 @@
    InputInjector(const InputInjector&) = delete;
    InputInjector& operator=(const InputInjector&) = delete;
  
 +  ~InputInjector() override { CamouwolfReleaseCommands(); }
 +
    void Cleanup() {
++    // CAMOUWOLF: the page is going, so it will never answer for a move it was
++    // sent, and one still waiting for its send time is dropped. ClearInputState
++    // calls this until the injector is gone, which a move left counted here
++    // would prevent for ever.
++    camouwolf_queued_moves_ = 0;
++    camouwolf_delayed_moves_ = 0;
 +    CamouwolfReleaseCommands();
      for (auto& callback : pending_key_callbacks_)
        callback->sendSuccess();
      pending_key_callbacks_.clear();
-@@ -758,13 +762,64 @@
+@@ -897,13 +907,65 @@
        return;
      }
  
@@ -49,7 +55,8 @@ diff --git a/content/browser/devtools/protocol/input_handler.cc b/content/browse
 +                   blink::WebMouseEvent event,
 +                   std::unique_ptr<DispatchMouseEventCallback> callback) {
 +                  if (!self) {
-+                    callback->sendFailure(Response::InternalError());
++                    // The page went first: Cleanup answers what it had as done.
++                    callback->sendSuccess();
 +                    return;
 +                  }
 +                  --self->camouwolf_delayed_moves_;
@@ -86,7 +93,7 @@ diff --git a/content/browser/devtools/protocol/input_handler.cc b/content/browse
      if (!weak_this) {
        return;
      }
-@@ -772,6 +827,18 @@
+@@ -911,6 +973,18 @@
        pending_mouse_callbacks_.back()->sendSuccess();
        pending_mouse_callbacks_.pop_back();
        MaybeSelfDestruct();
@@ -105,11 +112,10 @@ diff --git a/content/browser/devtools/protocol/input_handler.cc b/content/browse
      }
    }
  
-@@ -848,6 +915,17 @@
-                        const blink::WebInputEvent& event) override {
+@@ -988,6 +1062,17 @@
      if ((event.GetModifiers() & blink::WebInputEvent::kFromDebugger) == 0)
        return;
-+
+ 
 +    // CAMOUWOLF: the ack of a move answered when queued (InjectMouseEvent).
 +    // Acks come in the order the events were sent.
 +    if (event.GetType() == blink::WebInputEvent::Type::kMouseMove &&
@@ -120,10 +126,11 @@ diff --git a/content/browser/devtools/protocol/input_handler.cc b/content/browse
 +      }
 +      return;
 +    }
- 
++
      if (blink::WebInputEvent::IsKeyboardEventType(event.GetType()) &&
          !pending_key_callbacks_.empty()) {
-@@ -879,8 +957,16 @@
+       pending_key_callbacks_.front()->sendSuccess();
+@@ -1018,8 +1103,16 @@
      }
    }
  
@@ -141,7 +148,7 @@ diff --git a/content/browser/devtools/protocol/input_handler.cc b/content/browse
        return;
      if (widget_host_)
        widget_host_->RemoveInputEventObserver(this);
-@@ -896,6 +982,14 @@
+@@ -1035,6 +1128,14 @@
        pending_key_callbacks_;
    base::circular_deque<std::unique_ptr<DispatchMouseEventCallback>>
        pending_mouse_callbacks_;
@@ -159,7 +166,7 @@ diff --git a/content/browser/devtools/protocol/input_handler.cc b/content/browse
 diff --git a/content/browser/devtools/protocol/input_handler.h b/content/browser/devtools/protocol/input_handler.h
 --- a/content/browser/devtools/protocol/input_handler.h
 +++ b/content/browser/devtools/protocol/input_handler.h
-@@ -359,6 +359,8 @@
+@@ -361,6 +361,8 @@
    std::optional<content::WebContents::ScopedIgnoreInputEvents>
        scoped_ignore_input_events_;
    bool intercept_drags_ = false;
@@ -171,7 +178,15 @@ diff --git a/content/browser/devtools/protocol/input_handler.h b/content/browser
 diff --git a/content/browser/devtools/devtools_session.cc b/content/browser/devtools/devtools_session.cc
 --- a/content/browser/devtools/devtools_session.cc
 +++ b/content/browser/devtools/devtools_session.cc
-@@ -379,6 +379,20 @@
+@@ -9,6 +9,7 @@
+ 
+ #include "base/containers/flat_set.h"
+ #include "base/functional/bind.h"
++#include "base/task/single_thread_task_runner.h"
+ #include "base/trace_event/trace_event.h"
+ #include "content/browser/bad_message.h"
+ #include "content/browser/devtools/devtools_manager.h"
+@@ -379,6 +380,20 @@
  void DevToolsSession::DispatchProtocolMessageInternal(
      crdtp::Dispatchable dispatchable,
      base::span<const uint8_t> message) {
@@ -192,16 +207,25 @@ diff --git a/content/browser/devtools/devtools_session.cc b/content/browser/devt
    if ((browser_only_ || runtime_resume_) &&
        crdtp::SpanEquals(crdtp::SpanFrom(kResumeMethod),
                          dispatchable.Method())) {
-@@ -398,6 +412,31 @@
-     delegate->HandleCommand(this, message, handle_command_callback_);
-   } else {
-     HandleCommandInternal(std::move(dispatchable), message);
+@@ -401,6 +416,43 @@
+   }
+ }
+ 
++void DevToolsSession::CamouwolfHoldCommands(bool hold) {
++  camouwolf_hold_ = hold;
++  // Released from a task of its own: the input handler lets go in the middle of
++  // an input ack, of a change of renderer and of Dispose(), where a command may
++  // not run (it can destroy the caller, or find no dispatcher).
++  if (!hold && !camouwolf_held_.empty()) {
++    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE, base::BindOnce(&DevToolsSession::CamouwolfDispatchHeld,
++                                  weak_factory_.GetWeakPtr()));
 +  }
 +}
 +
-+void DevToolsSession::CamouwolfHoldCommands(bool hold) {
-+  camouwolf_hold_ = hold;
-+  if (camouwolf_releasing_) {
++void DevToolsSession::CamouwolfDispatchHeld() {
++  // Not from within a command it is dispatching, nor once disposed of.
++  if (camouwolf_releasing_ || !dispatcher_) {
 +    return;
 +  }
 +  base::WeakPtr<DevToolsSession> self = weak_factory_.GetWeakPtr();
@@ -221,9 +245,12 @@ diff --git a/content/browser/devtools/devtools_session.cc b/content/browser/devt
 +    if (self) {
 +      camouwolf_releasing_ = false;
 +    }
-   }
- }
- 
++  }
++}
++
+ void DevToolsSession::HandleCommand(base::span<const uint8_t> message) {
+   HandleCommandInternal(
+       crdtp::Dispatchable(
 diff --git a/content/browser/devtools/devtools_session.h b/content/browser/devtools/devtools_session.h
 --- a/content/browser/devtools/devtools_session.h
 +++ b/content/browser/devtools/devtools_session.h
@@ -231,9 +258,8 @@ diff --git a/content/browser/devtools/devtools_session.h b/content/browser/devto
  #include <memory>
  #include <string>
  #include <type_traits>
--
 +#include <vector>
-+
+ 
 +#include "base/containers/circular_deque.h"
  #include "base/containers/flat_map.h"
  #include "base/containers/span.h"
@@ -249,10 +275,11 @@ diff --git a/content/browser/devtools/devtools_session.h b/content/browser/devto
    void ClearPendingMessages(bool did_crash);
  
    using HandlersMap =
-@@ -283,6 +289,9 @@
+@@ -283,6 +289,10 @@
        new protocol::UberDispatcher(this)};
  
    SuspendMode suspend_mode_ = SuspendMode::kNone;
++  void CamouwolfDispatchHeld();
 +  bool camouwolf_hold_ = false;
 +  bool camouwolf_releasing_ = false;
 +  base::circular_deque<std::vector<uint8_t>> camouwolf_held_;

@@ -1358,9 +1358,12 @@ the page has the move, or for at most 5 s if the page never takes it. Mouse and
 key events need no hold: the page gets them in the order they were sent. A
 move with a button held is answered as upstream, since the page decides at it
 whether a drag starts. A launch with no config keeps upstream's moves.
-`tests/playwright/test_input_events.py`.
-
-still reads logged errors and objects.
+A page that goes with a move pending drops it: the handler's cleanup repeats
+until every injector is gone, and one that waited for the page's answer froze
+the whole browser. The held commands are dispatched from a task of their own,
+since that cleanup also runs while the session is being torn down.
+`tests/playwright/test_input_events.py`,
+`tests/native/test_protocol_move_interrupted.py`.
 
 ### 0065 — HTTP/3 through a SOCKS5 proxy
 
