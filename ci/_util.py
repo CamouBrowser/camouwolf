@@ -97,7 +97,10 @@ BROWSER = configure(Browser(
         # ci/pw_camouwolf_plugin.py reads ci/skiplist.yml from inside this
         # interpreter; tests/native counts processes with psutil and serves a
         # fake BlueZ with dbus-fast and an HTTP/3 origin with aioquic.
-        requirements=("PyYAML>=6.0", "psutil>=5.9", "dbus-fast>=2", "aioquic>=1.2"),
+        # aioquic 1.9 needs a cryptography newer than the suite's pinned pyOpenSSL
+        # takes, and the pyOpenSSL pip then installs breaks the suite's twisted
+        # HTTPS server (its client certificate tests).
+        requirements=("PyYAML>=6.0", "psutil>=5.9", "dbus-fast>=2", "aioquic>=1.2,<1.9"),
         # No `playwright install chromium`: every launch names the binary under
         # test, and a stock Chromium on the runner is one more browser a broken
         # redirect could silently test instead. ffmpeg alone, for the video tests.
