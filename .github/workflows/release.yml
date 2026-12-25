@@ -271,6 +271,12 @@ jobs:
         working-directory: artifacts
         run: sha256sum -c ./*.sha256
 
+      - name: Declare the browser interface
+        # The launchers read it at install; without it a build is interface 1.
+        env:
+          TAG: ${{ needs.plan.outputs.browser_tag }}
+        run: python3 -m ci.release manifest --tag "$TAG" --commit "$GITHUB_SHA" > artifacts/manifest.json
+
       - name: Attest where the builds came from
         # `gh attestation verify <zip> --repo CamouBrowser/camouwolf` proves a
         # download was built by this workflow from this commit.

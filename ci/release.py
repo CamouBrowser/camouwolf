@@ -275,6 +275,32 @@ def _emit(values: Dict[str, str]) -> None:
         set_output(key, value)
 
 
+def browser_interface(root: Path = REPO_ROOT) -> int:
+    """The browser interface this tree builds (browser/INTERFACE)."""
+    lines = (root / "browser" / "INTERFACE").read_text(encoding="utf-8").splitlines()
+    values = [line.strip() for line in lines if line.strip() and not line.strip().startswith("#")]
+    if len(values) != 1 or not values[0].isdigit():
+        raise ValueError("browser/INTERFACE must hold one integer")
+    return int(values[0])
+
+
+def manifest(tag: str, commit: str, root: Path = REPO_ROOT) -> Dict[str, object]:
+    """What every browser release carries as its manifest.json asset: the
+    launchers read `interface` at install, and a release without one is
+    interface 1, which leaves out every key a newer build reads."""
+    return {"schema": 1, "tag": tag, "commit": commit, "interface": browser_interface(root)}
+
+
+def cmd_manifest(args: argparse.Namespace) -> int:
+    print(json.dumps(manifest(args.tag, args.commit), indent=2))
+    return 0
+
+
+def cmd_interface(_: argparse.Namespace) -> int:
+    print(browser_interface())
+    return 0
+
+
 def cmd_check(_: argparse.Namespace) -> int:
     found = problems()
     for problem in found:
@@ -390,6 +416,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("check").set_defaults(fn=cmd_check)
     sub.add_parser("browser-plan").set_defaults(fn=cmd_browser_plan)
+    sub.add_parser("interface").set_defaults(fn=cmd_interface)
+    manifest_parser = sub.add_parser("manifest")
+    manifest_parser.add_argument("--tag", required=True)
+    manifest_parser.add_argument("--commit", required=True)
+    manifest_parser.set_defaults(fn=cmd_manifest)
     plan = sub.add_parser("lib-plan")
     plan.add_argument("--channel", choices=["prerelease", "stable"], required=True)
     plan.add_argument("--browser-tag", help="the browser release the wrapper will pin (default: upstream.sh's)")

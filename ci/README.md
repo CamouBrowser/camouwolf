@@ -110,6 +110,15 @@ module aliased, the pin read is the wrapper's, both commands run, the npm and
 PyPI versions in lockstep). Raising the pin is a pull request here, after
 camoucore has published that version.
 
+The browser declares which launchers can drive it in
+[`browser/INTERFACE`](../browser/INTERFACE), one integer.
+`release.yml` publishes it as the release's `manifest.json` asset, and
+`scripts/release-camouwolf.sh` writes it into each bundle's `version.json`. A
+launcher accepts browsers from its `MIN_INTERFACE` up to its `INTERFACE`, and
+writes a config key only to a build whose interface reads it. A release or
+bundle that declares none is interface 1. Raise it when the browser starts to
+read a key that older builds ignore.
+
 Every job installs the driver the same way, `python3 -m ci.driver` (through
 [`.github/actions/driver`](../.github/actions/driver/action.yml), or `ci.suite`
 for the upstream suite's interpreter):
