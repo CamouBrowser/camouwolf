@@ -113,6 +113,7 @@ third_party/blink/renderer/core/exported/web_view_impl.cc
 third_party/blink/renderer/core/editing/editing_behavior.cc
 
 # --- WebRTC IP handling policy ---------------------------------------------
+chrome/browser/password_manager/password_manager_util_win.cc
 chrome/browser/renderer_preferences_util.cc
 
 # --- WebRTC behind a proxy -------------------------------------------------
