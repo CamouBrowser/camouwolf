@@ -15,6 +15,10 @@
 # `test` one node id (parametrized ids included by prefix), `pattern` is a
 # substring match, used sparingly.
 #
+# `checked_by` is for a test whose outcome depends on timing, so that it can pass
+# without the reason being untrue. It names the test of ours that checks the
+# reason instead, and the audit leaves the entry to it.
+#
 # Where these entries were observed: against the Chromium 152 build the patch
 # series was ported from, through this tree's launcher. The audit has to be
 # re-run on the first 158 build; an entry that passes there goes.
@@ -105,3 +109,4 @@ skip:
       as a 125 Hz mouse's, 8 ms apart, and Chromium dispatches one mousemove a
       frame (0064), so two steps that share a frame reach the page as one, as a
       real mouse's do; how many share one depends on frame timing.
+    checked_by: tests/playwright/test_input_events.py::test_a_tweened_click_passes_every_step_and_lands_on_its_target

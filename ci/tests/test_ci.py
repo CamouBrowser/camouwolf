@@ -155,6 +155,14 @@ def test_skip_reason_matches_parametrized_ids() -> None:
     assert skip_reason("tests/sync/test_c.py::test_any", entries) is None
 
 
+def test_what_checks_a_skiplist_entry_exists() -> None:
+    """The audit leaves a `checked_by` entry to the test it names, so that test has to be there."""
+    named = [entry["checked_by"] for entry in load_skiplist(REPO_ROOT / "ci" / "skiplist.yml") if "checked_by" in entry]
+    for node in named:
+        path, _, name = node.partition("::")
+        assert name and re.search(rf"^(?:async )?def {re.escape(name)}\(", (REPO_ROOT / path).read_text(), re.M), node
+
+
 def test_validate_skiplist_rejects_an_empty_reason(tmp_path: Path) -> None:
     path = tmp_path / "skiplist.yml"
     path.write_text("schema: 1\nskip:\n  - test: tests/a.py::t\n    reason: ''\n")
