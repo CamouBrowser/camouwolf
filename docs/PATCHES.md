@@ -1436,3 +1436,19 @@ WebTransport, and the handshake against an unproxied launch.
 `tests/native/test_http3_interrupted.py` closes pages, drops associations and
 answers with garbage at random moments, and checks that the network process
 lives through it.
+
+### 0066 — no login attempt on Windows
+
+`chrome/browser/password_manager/password_manager_util_win.cc`
+
+Chromium wants to know whether the Windows account has a password, because an
+account without one cannot be asked for it before a saved password is shown. It
+finds out by calling `LogonUser()` with an empty password. The first tab of a new
+profile already asks, and the launcher uses a new profile for each launch, so
+every launch left a failed logon in the Security log (event 4625, type 2,
+`0xC000006A`) under `camouwolf.exe`. On a machine with a lockout policy, enough
+launches locked the account ([#67](https://github.com/CamouBrowser/camouwolf/issues/67)).
+
+The password is now taken as set and nothing is tried. An account that really has
+no password is shown the Windows prompt before a saved password is revealed,
+where stock Chrome skips it. A page cannot read the answer.

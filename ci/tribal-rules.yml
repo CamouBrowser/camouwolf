@@ -289,3 +289,15 @@ rules:
     required:
       paths: [browser/patches/series]
       pattern: '^0062-protocol-paste-and-shift\.patch$\s+(#.*\s+)*^0063-protocol-device-pixels\.patch$\s+(#.*\s+)*^0064-protocol-move-coalescing\.patch$'
+
+  - id: windows-account-is-never-tried
+    decision: >-
+      The browser never logs in to the person's Windows account by itself: 0066
+      removes the empty-password LogonUser() call and takes the password as set.
+    why: >-
+      Chromium asks at the first tab of every new profile, and the launcher uses
+      a new profile each launch. Each one was a failed logon (event 4625) naming
+      camouwolf.exe, and an account with a lockout policy got locked (#67).
+    required:
+      paths: [browser/patches/0066-windows-no-logon-attempt.patch]
+      pattern: '^-\s+LogonUser\(username_view\.data\(\)(.|\n)*^\+    blank_password = false;$'
