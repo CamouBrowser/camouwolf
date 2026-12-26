@@ -1,0 +1,18 @@
+name: Windows check build
+# Temporary, never merged: compiles one Windows package of #79 to run by hand.
+on:
+  push:
+    branches: [windows-logon-build]
+permissions: {}
+jobs:
+  build:
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/build-browser.yml
+    with:
+      target: windows
+      arch: x86_64
+      ref: 8b626adf8b31d7e8ca436d363ef44c49a064abb7
+    secrets:
+      toolchain_key: ${{ secrets.CAMOUWOLF_TOOLCHAIN_KEY }}
