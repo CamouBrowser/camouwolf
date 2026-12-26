@@ -113,7 +113,6 @@ third_party/blink/renderer/core/exported/web_view_impl.cc
 third_party/blink/renderer/core/editing/editing_behavior.cc
 
 # --- WebRTC IP handling policy ---------------------------------------------
-chrome/browser/password_manager/password_manager_util_win.cc
 chrome/browser/renderer_preferences_util.cc
 
 # --- WebRTC behind a proxy -------------------------------------------------
@@ -287,3 +286,6 @@ net/quic/quic_session_pool.cc
 net/quic/quic_chromium_client_session.cc
 net/quic/dedicated_web_transport_http3_client.h
 net/quic/dedicated_web_transport_http3_client.cc
+
+# --- no login attempt on Windows (0066) --------------------------------------
+chrome/browser/password_manager/password_manager_util_win.cc
