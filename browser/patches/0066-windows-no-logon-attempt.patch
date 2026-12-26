@@ -1,0 +1,37 @@
+diff --git a/chrome/browser/password_manager/password_manager_util_win.cc b/chrome/browser/password_manager/password_manager_util_win.cc
+--- a/chrome/browser/password_manager/password_manager_util_win.cc
++++ b/chrome/browser/password_manager/password_manager_util_win.cc
+@@ -245,28 +245,11 @@
+   }
+ 
+   if (need_recheck) {
+-    // Mitigate the issues caused by loading DLLs on a background thread
+-    // (http://crbug.com/41464781).
+-    SCOPED_MAY_LOAD_LIBRARY_AT_BACKGROUND_PRIORITY();
+-
+-    HANDLE handle = INVALID_HANDLE_VALUE;
+-
+-    // Attempt to login using blank password.
+-    DWORD logon_result =
+-        LogonUser(username_view.data(), L".", L"", LOGON32_LOGON_INTERACTIVE,
+-                  LOGON32_PROVIDER_DEFAULT, &handle);
+-
+-    auto last_error = GetLastError();
+-    // Win XP and later return ERROR_ACCOUNT_RESTRICTION for blank password.
+-    if (logon_result) {
+-      CloseHandle(handle);
+-    }
+-
+-    // In the case the password is blank, then LogonUser returns a failure,
+-    // handle is INVALID_HANDLE_VALUE, and GetLastError() is
+-    // ERROR_ACCOUNT_RESTRICTION.
+-    // http://msdn.microsoft.com/en-us/library/windows/desktop/ms681385
+-    blank_password = (logon_result || last_error == ERROR_ACCOUNT_RESTRICTION);
++    // CAMOUWOLF: upstream finds out by logging in to the person's account with
++    // an empty password. Windows records a failed logon each time and counts it
++    // towards locking the account, and a new profile asks again at every
++    // launch. The password is taken as set, without trying it.
++    blank_password = false;
+   }
+ 
+   // Account for clock skew between pulling the password age and

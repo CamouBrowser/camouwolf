@@ -280,3 +280,9 @@
 # speaks HTTP/3. QUIC and WebTransport now go through the proxy's UDP ASSOCIATE
 # relay, on code shared with 0031.
 0065-http3-socks5-udp.patch
+
+# --- no login attempt on Windows ----------------------------------------------
+# To see whether the Windows account has a password, the browser logged in to it
+# with an empty one: a failed logon in the Security log at every launch with a
+# new profile, and in time a locked account.
+0066-windows-no-logon-attempt.patch
