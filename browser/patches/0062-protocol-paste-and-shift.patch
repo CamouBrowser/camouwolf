@@ -1,0 +1,447 @@
+diff --git a/content/browser/devtools/protocol/input_handler.cc b/content/browser/devtools/protocol/input_handler.cc
+--- a/content/browser/devtools/protocol/input_handler.cc
++++ b/content/browser/devtools/protocol/input_handler.cc
+@@ -9,6 +9,8 @@
+ #include <cmath>
+ #include <limits>
+ #include <memory>
++#include <numbers>
++#include <string_view>
+ #include <tuple>
+ #include <utility>
+ #include <vector>
+@@ -20,6 +22,7 @@
+ #include "base/functional/callback.h"
+ #include "base/functional/callback_helpers.h"
+ #include "base/memory/raw_ptr.h"
++#include "base/rand_util.h"
+ #include "base/strings/string_split.h"
+ #include "base/strings/stringprintf.h"
+ #include "base/strings/utf_string_conversions.h"
+@@ -46,6 +49,7 @@
+ #include "content/common/input/synthetic_tap_gesture_params.h"
+ #include "content/public/common/content_features.h"
+ #include "content/public/common/url_constants.h"
++#include "mojo/public/cpp/bindings/callback_helpers.h"
+ #include "third_party/blink/public/common/dom/dom_node_id.h"
+ #include "third_party/blink/public/common/input/web_input_event.h"
+ #include "third_party/blink/public/common/page/page_zoom.h"
+@@ -55,7 +59,10 @@
+ #include "ui/events/blink/web_input_event_traits.h"
+ #include "ui/events/event_constants.h"
+ #include "ui/events/gesture_detection/gesture_provider_config_helper.h"
++#include "ui/events/keycodes/dom/dom_code.h"
++#include "ui/events/keycodes/dom/dom_key.h"
+ #include "ui/events/keycodes/dom/keycode_converter.h"
++#include "ui/events/keycodes/keyboard_codes.h"
+ #include "ui/gfx/geometry/point_f.h"
+ #include "ui/gfx/range/range.h"
+ 
+@@ -682,6 +689,84 @@
+   return point_in_widget + view_bounds_in_screen.OffsetFromOrigin();
+ }
+ 
++// CAMOUWOLF: a person enters a whole string by pasting it, so a client's text
++// (Playwright's fill() and insertText()) is pasted: the paste shortcut goes
++// down, the page's own paste runs on the text (blink's ScopedProtocolPaste),
++// and the shortcut comes up. Lead, hold and trail are a person's, the figures
++// Camoucat's input/HumanDelay.js uses (Dhakal et al., CHI 2018).
++base::TimeDelta CamouwolfHumanDelay(double mean, double sd, double min) {
++  const double n = std::sqrt(-2 * std::log(1 - base::RandDouble())) *
++                   std::cos(2 * std::numbers::pi * base::RandDouble());
++  return base::Milliseconds(std::max(min, mean + sd * n));
++}
++
++input::NativeWebKeyboardEvent CamouwolfPasteKey(
++    blink::WebInputEvent::Type type,
++    bool mac,
++    bool shortcut_key,
++    bool held) {
++  int modifiers = blink::WebInputEvent::kFromDebugger;
++  if (held) {
++    modifiers |= mac ? blink::WebInputEvent::kMetaKey
++                     : blink::WebInputEvent::kControlKey;
++  }
++  if (!shortcut_key) {
++    modifiers |= blink::WebInputEvent::kIsLeft;
++  }
++  input::NativeWebKeyboardEvent event(type, modifiers, base::TimeTicks::Now());
++  if (shortcut_key) {
++    event.windows_key_code = ui::VKEY_V;
++    event.dom_code = static_cast<int>(ui::DomCode::US_V);
++    event.dom_key = static_cast<int>(ui::DomKey::FromCharacter('v'));
++  } else {
++    event.windows_key_code = mac ? ui::VKEY_LWIN : ui::VKEY_CONTROL;
++    event.dom_code = static_cast<int>(mac ? ui::DomCode::META_LEFT
++                                          : ui::DomCode::CONTROL_LEFT);
++    event.dom_key =
++        static_cast<int>(mac ? ui::DomKey::META : ui::DomKey::CONTROL);
++  }
++  event.skip_if_unhandled = true;
++  return event;
++}
++
++// Step 0 presses the modifier, 1 the V that carries the paste, 2 releases V
++// and 3 the modifier; `done` runs once the page has handled them all.
++void CamouwolfPasteStep(base::WeakPtr<RenderWidgetHostImpl> host,
++                        int step,
++                        bool mac,
++                        std::string text,
++                        base::OnceClosure done) {
++  if (!host) {
++    std::move(done).Run();
++    return;
++  }
++  using Type = blink::WebInputEvent::Type;
++  std::vector<blink::mojom::EditCommandPtr> commands;
++  base::TimeDelta wait;
++  const bool shortcut_key = step == 1 || step == 2;
++  const Type type = step < 2 ? Type::kRawKeyDown : Type::kKeyUp;
++  if (step == 0) {
++    wait = CamouwolfHumanDelay(62.5, 16, 35);
++  } else if (step == 1) {
++    commands.push_back(blink::mojom::EditCommand::New("CamouwolfPaste", text));
++    wait = CamouwolfHumanDelay(116.25, 23.88, 50);
++  } else if (step == 2) {
++    wait = CamouwolfHumanDelay(42.5, 13, 20);
++  }
++  host->ForwardKeyboardEventWithCommands(
++      CamouwolfPasteKey(type, mac, shortcut_key, step < 3), ui::LatencyInfo(),
++      std::move(commands));
++  if (step == 3) {
++    host->GetWidgetInputHandler()->WaitForInputProcessed(std::move(done));
++    return;
++  }
++  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
++      FROM_HERE,
++      base::BindOnce(&CamouwolfPasteStep, host, step + 1, mac, std::move(text),
++                     std::move(done)),
++      wait);
++}
++
+ }  // namespace
+ 
+ // FailSafe sends a failure to a given backend callback if the wrapper is never
+@@ -1248,6 +1333,42 @@
+   return Response::Success();
+ }
+ 
++namespace {
++
++// CAMOUWOLF: a person holds Shift for a shifted character, so a key whose
++// text a US keyboard types with Shift (press("A"), or a "!" type() sends) gets
++// Shift around it when the client holds none. A key with Ctrl or Alt held
++// carries no text and gets none, as in Camoucat. Shift leads the key and trails
++// its release as the paste's modifier does (CamouwolfPasteStep).
++bool CamouwolfNeedsShift(const input::NativeWebKeyboardEvent& event) {
++  if (event.GetModifiers() & blink::WebInputEvent::kShiftKey ||
++      !base::CamouwolfConfig::Get().GetString("navigator.platform") ||
++      !event.text[0] || event.text[1]) {
++    return false;
++  }
++  const char32_t c = event.text[0];
++  return (c >= 'A' && c <= 'Z') ||
++         std::u32string_view(U"~!@#$%^&*()_+{}|:\"<>?").find(c) !=
++             std::u32string_view::npos;
++}
++
++input::NativeWebKeyboardEvent CamouwolfShiftKey(
++    blink::WebInputEvent::Type type) {
++  int modifiers =
++      blink::WebInputEvent::kFromDebugger | blink::WebInputEvent::kIsLeft;
++  if (type != blink::WebInputEvent::Type::kKeyUp) {
++    modifiers |= blink::WebInputEvent::kShiftKey;
++  }
++  input::NativeWebKeyboardEvent event(type, modifiers, base::TimeTicks::Now());
++  event.windows_key_code = ui::VKEY_SHIFT;
++  event.dom_code = static_cast<int>(ui::DomCode::SHIFT_LEFT);
++  event.dom_key = static_cast<int>(ui::DomKey::SHIFT);
++  event.skip_if_unhandled = true;
++  return event;
++}
++
++}  // namespace
++
+ void InputHandler::DispatchKeyEvent(
+     const std::string& type,
+     std::optional<int> modifiers,
+@@ -1339,10 +1460,86 @@
+   else
+     event.skip_if_unhandled = true;
+ 
++  // CAMOUWOLF: Shift goes down before a shifted key and up after it
++  // (CamouwolfNeedsShift); the key carries it, as it would.
++  using Type = blink::WebInputEvent::Type;
++  const bool shift_down = web_event_type != Type::kKeyUp &&
++                          web_event_type != Type::kChar &&
++                          !camouwolf_shifted_code_ && CamouwolfNeedsShift(event);
++  const bool shift_up = web_event_type == Type::kKeyUp &&
++                        camouwolf_shifted_code_ == event.dom_code;
++  if (shift_down || shift_up) {
++    event.SetModifiers(event.GetModifiers() | blink::WebInputEvent::kShiftKey);
++    auto send = base::BindOnce(
++        [](base::WeakPtr<InputHandler> self,
++           int page, input::NativeWebKeyboardEvent event,
++           std::unique_ptr<Array<std::string>> commands,
++           std::unique_ptr<DispatchKeyEventCallback> callback) {
++          // The page may have gone during the wait. The key goes with it and
++          // is answered as one it had already been sent (Cleanup): the next
++          // page must not get it, and a leaving one would never answer.
++          RenderWidgetHostImpl* host =
++              self && self->camouwolf_page_ == page
++                  ? self->CamouwolfFocusedWidget()
++                  : nullptr;
++          if (!host) {
++            callback->sendSuccess();
++            return;
++          }
++          self->EnsureInjector(host)
++              ->InjectKeyboardEvent(event, std::move(commands),
++                                    std::move(callback));
++        },
++        weak_factory_.GetWeakPtr(), camouwolf_page_);
++    if (shift_down) {
++      camouwolf_shifted_code_ = event.dom_code;
++      widget_host->Focus();
++      widget_host->ForwardKeyboardEventWithCommands(
++          CamouwolfShiftKey(Type::kRawKeyDown), ui::LatencyInfo(), {});
++      base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
++          FROM_HERE,
++          base::BindOnce(std::move(send), event, std::move(commands),
++                         std::move(callback)),
++          CamouwolfHumanDelay(62.5, 16, 35));
++    } else {
++      camouwolf_shifted_code_.reset();
++      widget_host->ForwardKeyboardEventWithCommands(event, ui::LatencyInfo(),
++                                                    {});
++      base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
++          FROM_HERE,
++          base::BindOnce(std::move(send), CamouwolfShiftKey(Type::kKeyUp),
++                         std::unique_ptr<Array<std::string>>(),
++                         std::move(callback)),
++          CamouwolfHumanDelay(42.5, 13, 20));
++    }
++    return;
++  }
++
+   EnsureInjector(widget_host)
+       ->InjectKeyboardEvent(event, std::move(commands), std::move(callback));
+ }
+ 
++RenderWidgetHostImpl* InputHandler::CamouwolfFocusedWidget() {
++  RenderWidgetHostImpl* widget = host_ ? host_->GetRenderWidgetHost() : nullptr;
++  if (widget && !host_->GetParent() && widget->delegate()) {
++    if (RenderWidgetHostImpl* focused =
++            widget->delegate()->GetFocusedRenderWidgetHost(widget)) {
++      return focused;
++    }
++  }
++  return widget;
++}
++
++void InputHandler::CamouwolfPasted(int id) {
++  auto paste = camouwolf_pastes_.find(id);
++  if (paste == camouwolf_pastes_.end()) {
++    return;
++  }
++  auto callback = std::move(paste->second);
++  camouwolf_pastes_.erase(paste);
++  callback->sendSuccess();
++}
++
+ void InputHandler::InsertText(const std::string& text,
+                               std::unique_ptr<InsertTextCallback> callback) {
+   std::u16string text16 = base::UTF8ToUTF16(text);
+@@ -1359,6 +1556,23 @@
+       widget_host = target_host;
+   }
+ 
++  // CAMOUWOLF: pasted, with Cmd+V for a Mac identity (CamouwolfPasteStep). It
++  // is answered once: when the page has handled it, when the page drops it, or
++  // when the page goes (ClearInputState).
++  const auto platform =
++      base::CamouwolfConfig::Get().GetString("navigator.platform");
++  if (platform && !text.empty()) {
++    const int id = ++camouwolf_last_paste_;
++    camouwolf_pastes_[id] = std::move(callback);
++    widget_host->Focus();
++    CamouwolfPasteStep(widget_host->GetWeakPtr(), 0, *platform == "MacIntel",
++                       text,
++                       mojo::WrapCallbackWithDefaultInvokeIfNotRun(
++                           base::BindOnce(&InputHandler::CamouwolfPasted,
++                                          weak_factory_.GetWeakPtr(), id)));
++    return;
++  }
++
+   base::OnceClosure closure =
+       base::BindOnce(&InsertTextCallback::sendSuccess, std::move(callback));
+ 
+@@ -2372,6 +2586,13 @@
+ void InputHandler::ClearInputState() {
+   while (!injectors_.empty())
+     (*injectors_.begin())->Cleanup();
++  // CAMOUWOLF: input still in its timed steps is over as well. The next page
++  // has seen no Shift go down, so it is owed no release.
++  ++camouwolf_page_;
++  camouwolf_shifted_code_.reset();
++  while (!camouwolf_pastes_.empty()) {
++    CamouwolfPasted(camouwolf_pastes_.begin()->first);
++  }
+   // TODO(dgozman): cleanup touch callbacks as well?
+   pointer_ids_.clear();
+ }
+diff --git a/content/browser/devtools/protocol/input_handler.h b/content/browser/devtools/protocol/input_handler.h
+--- a/content/browser/devtools/protocol/input_handler.h
++++ b/content/browser/devtools/protocol/input_handler.h
+@@ -344,6 +344,10 @@
+   bool PointIsWithinContents(gfx::PointF point) const;
+   InputInjector* EnsureInjector(RenderWidgetHostImpl* widget_host);
+ 
++  // CAMOUWOLF: where a key goes now, and the end of the paste `id`.
++  RenderWidgetHostImpl* CamouwolfFocusedWidget();
++  void CamouwolfPasted(int id);
++
+   RenderWidgetHostViewBase* GetRootView();
+ 
+   float ScaleFactor();
+@@ -355,6 +359,13 @@
+   base::flat_set<std::unique_ptr<InputInjector>, base::UniquePtrComparator>
+       injectors_;
+   int last_id_ = 0;
++  // CAMOUWOLF: the key a Shift went down for (CamouwolfNeedsShift).
++  std::optional<int> camouwolf_shifted_code_;
++  // CAMOUWOLF: input a client sends in timed steps ends with the page it was
++  // for. Counts the pages (ClearInputState), and holds the pastes to answer.
++  int camouwolf_page_ = 0;
++  int camouwolf_last_paste_ = 0;
++  base::flat_map<int, std::unique_ptr<InsertTextCallback>> camouwolf_pastes_;
+   bool ignore_input_events_ = false;
+   std::optional<content::WebContents::ScopedIgnoreInputEvents>
+       scoped_ignore_input_events_;
+diff --git a/third_party/blink/renderer/core/clipboard/system_clipboard.cc b/third_party/blink/renderer/core/clipboard/system_clipboard.cc
+--- a/third_party/blink/renderer/core/clipboard/system_clipboard.cc
++++ b/third_party/blink/renderer/core/clipboard/system_clipboard.cc
+@@ -89,6 +89,9 @@
+ }
+ 
+ bool SystemClipboard::IsFormatAvailable(blink::mojom::ClipboardFormat format) {
++  if (protocol_paste_) {
++    return format == mojom::blink::ClipboardFormat::kPlaintext;
++  }
+   if (!IsValidBufferType(buffer_) || !clipboard_.is_bound())
+     return false;
+   bool result = false;
+@@ -97,6 +100,9 @@
+ }
+ 
+ absl::uint128 SystemClipboard::SequenceNumber() {
++  if (protocol_paste_) {
++    return protocol_paste_sequence_number_;
++  }
+   if (!IsValidBufferType(buffer_) || !clipboard_.is_bound())
+     return 0;
+   absl::uint128 result;
+@@ -105,6 +111,9 @@
+ }
+ 
+ Vector<String> SystemClipboard::ReadAvailableTypes() {
++  if (protocol_paste_) {
++    return {String(ui::kMimeTypePlainText)};
++  }
+   if (!IsValidBufferType(buffer_) || !clipboard_.is_bound())
+     return {};
+   Vector<String> types;
+@@ -372,6 +381,9 @@
+ }
+ 
+ String SystemClipboard::ReadDataTransferCustomData(const String& type) {
++  if (protocol_paste_) {
++    return String();
++  }
+   if (!IsValidBufferType(buffer_) || !clipboard_.is_bound())
+     return String();
+ 
+@@ -738,4 +750,28 @@
+   clipboard_.DropSnapshot();
+ }
+ 
++ScopedProtocolPaste::ScopedProtocolPaste(SystemClipboard& clipboard,
++                                         const String& text)
++    : clipboard_(clipboard) {
++  clipboard.protocol_paste_sequence_number_ = clipboard.SequenceNumber();
++  clipboard.protocol_paste_ = true;
++  // Every read a paste makes is answered from the snapshot: the text, and an
++  // empty value (not an absent one, which would ask the system) for the rest.
++  clipboard.TakeSnapshot();
++  for (auto buffer : {mojom::blink::ClipboardBuffer::kStandard,
++                      mojom::blink::ClipboardBuffer::kSelection}) {
++    clipboard.snapshot_->SetPlainText(buffer, text);
++    clipboard.snapshot_->SetHtml(buffer, g_empty_string, KURL(), 0, 0);
++    clipboard.snapshot_->SetRtf(buffer, g_empty_string);
++    clipboard.snapshot_->SetPng(buffer, mojo_base::BigBuffer());
++    auto files = mojom::blink::ClipboardFiles::New();
++    clipboard.snapshot_->SetFiles(buffer, files);
++  }
++}
++
++ScopedProtocolPaste::~ScopedProtocolPaste() {
++  clipboard_.DropSnapshot();
++  clipboard_.protocol_paste_ = false;
++}
++
+ }  // namespace blink
+diff --git a/third_party/blink/renderer/core/clipboard/system_clipboard.h b/third_party/blink/renderer/core/clipboard/system_clipboard.h
+--- a/third_party/blink/renderer/core/clipboard/system_clipboard.h
++++ b/third_party/blink/renderer/core/clipboard/system_clipboard.h
+@@ -266,6 +266,11 @@
+   std::unique_ptr<Snapshot> snapshot_;
+   size_t snapshot_count_ = 0;
+ 
++  // CAMOUWOLF: set while a ScopedProtocolPaste is in scope.
++  bool protocol_paste_ = false;
++  absl::uint128 protocol_paste_sequence_number_ = 0;
++  friend class ScopedProtocolPaste;
++
+   // A data from the most recent clipboard change notification.
+   // TODO(crbug.com/457463706): Possibly move this data somewhere within
+   // `ClipboardChangeEventController` or similar place.
+@@ -291,6 +296,20 @@
+   SystemClipboard& clipboard_;
+ };
+ 
++// CAMOUWOLF: a client's text (Input.insertText) is pasted, as a person enters a
++// whole string. While in scope, a paste reads a clipboard that holds only
++// `text`, as plain text; the system clipboard is neither read nor written.
++class CORE_EXPORT ScopedProtocolPaste {
++  STACK_ALLOCATED();
++
++ public:
++  ScopedProtocolPaste(SystemClipboard& clipboard, const String& text);
++  ~ScopedProtocolPaste();
++
++ private:
++  SystemClipboard& clipboard_;
++};
++
+ }  // namespace blink
+ 
+ #endif  // THIRD_PARTY_BLINK_RENDERER_CORE_CLIPBOARD_SYSTEM_CLIPBOARD_H_
+diff --git a/third_party/blink/renderer/core/frame/web_local_frame_impl.cc b/third_party/blink/renderer/core/frame/web_local_frame_impl.cc
+--- a/third_party/blink/renderer/core/frame/web_local_frame_impl.cc
++++ b/third_party/blink/renderer/core/frame/web_local_frame_impl.cc
+@@ -1447,6 +1447,15 @@
+                                        const WebString& value) {
+   DCHECK(GetFrame());
+ 
++  // CAMOUWOLF: the browser's paste shortcut for a client's text
++  // (Input.insertText) carries this command: the page's own paste runs, as
++  // for Ctrl+V, on that text. Only the browser sends it; a page's
++  // execCommand() does not come here.
++  if (name == "CamouwolfPaste") {
++    ScopedProtocolPaste paste(*GetFrame()->GetSystemClipboard(), value);
++    return GetFrame()->GetEditor().ExecuteCommand("Paste");
++  }
++
+   WebPluginContainerImpl* plugin_container =
+       GetFrame()->GetWebPluginContainer();
+   if (plugin_container && plugin_container->ExecuteEditCommand(name, value))

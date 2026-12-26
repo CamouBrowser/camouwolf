@@ -266,3 +266,23 @@ content/browser/devtools/protocol/page_handler.cc
 
 # --- WebAuthn capabilities ----------------------------------------------------
 third_party/blink/renderer/modules/credentialmanagement/public_key_credential.cc
+
+# --- protocol text is pasted ---------------------------------------------------
+content/browser/devtools/protocol/input_handler.h
+third_party/blink/renderer/core/clipboard/system_clipboard.cc
+third_party/blink/renderer/core/clipboard/system_clipboard.h
+third_party/blink/renderer/core/frame/web_local_frame_impl.cc
+
+# --- protocol moves are coalesced ---------------------------------------------
+content/browser/devtools/devtools_session.cc
+content/browser/devtools/devtools_session.h
+# --- HTTP/3 through a SOCKS5 proxy --------------------------------------------
+net/BUILD.gn
+net/http/http_stream_factory_job.cc
+net/quic/quic_session_attempt.h
+net/quic/quic_session_attempt.cc
+net/quic/quic_session_pool.h
+net/quic/quic_session_pool.cc
+net/quic/quic_chromium_client_session.cc
+net/quic/dedicated_web_transport_http3_client.h
+net/quic/dedicated_web_transport_http3_client.cc

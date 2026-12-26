@@ -16,9 +16,11 @@ its parts agree, and hands it to the browser. The browser answers with it from
 C++, so a page sees one consistent machine and no injected script.
 
 **Under active development.** Camouwolf is working to reach the standard
-Camoufox holds; expect gaps and breaking changes until it does. Only Linux
-x86_64 is built; `python3 -m ci.targets` lists the other targets and why each is
-off.
+Camoufox holds; expect gaps and breaking changes until it does.
+
+**Platforms.** Every release carries Linux (x86_64, arm64), Windows (x86_64,
+i686) and macOS (x86_64, arm64) builds, and `camouwolf fetch` picks yours. The
+test suites run on the Linux x86_64 build only.
 
 **It claims Chromium, not Chrome.** The browser sends Chromium's own brand list
 (`Chromium` and one GREASE entry) and offers only local speech voices. Emulating
@@ -91,6 +93,7 @@ Left as stock Chromium has it, on purpose:
 | Timezone, locale and geolocation from the proxy's exit IP | launcher, `geoip=True` |
 | WebRTC looks like a machine at the proxy's exit: UDP through a SOCKS5 relay, the exit's address | `0030`, `0031` |
 | SOCKS5 proxies with a username and password | `0041` |
+| HTTP/3 and WebTransport through a SOCKS5 proxy that relays UDP | `0065` |
 | IPv4-only without a proxy, so an IPv6 address cannot place the host elsewhere | `0028` |
 | CA certificates for a proxy that terminates TLS | `0045` |
 

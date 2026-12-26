@@ -16,23 +16,30 @@ from _procs import options
 
 # The page's own script times 1000 console.log calls of an object against the
 # same of a string, a small object as a detector logs and a large one, over 40
-# rounds that alternate which goes first. A block of 200 lasted 2 ms, a few ticks
-# of performance.now(); the fastest block is the call's own cost, and the pause
-# before each lets the client take what was logged before it.
+# rounds. A block of 200 lasted 2 ms, a few ticks of performance.now(), and the
+# pause before each round lets the client take what was logged before it.
+#
+# A round times both kinds back to back in one task and only they are compared:
+# on a shared core the machine's speed changes between rounds, and the fastest
+# object block over the fastest string block read 0.63 to 1.67 when one kind met
+# a fast moment the other did not. Rounds alternate which kind goes first, and
+# the two orders weigh the same.
 PAGE = """<!doctype html><script>
 const big = Object.fromEntries(Array.from({length: 40}, (_, i) => ['key' + i, {value: i, list: [i, i + 1]}]));
 const block = (f) => { const t0 = performance.now(); for (let i = 0; i < 1000; i++) f(i); return performance.now() - t0; };
 const quiet = () => new Promise((r) => setTimeout(r, 20));
+const median = (a) => { a.sort((x, y) => x - y); return (a[9] + a[10]) / 2; };
 const ratio = async (object) => {
-  const objects = [], strings = [], string = () => console.log('cfp');
-  for (let n = 0; n < 40; n++) {
-    const [first, second] = n & 1 ? [[objects, object], [strings, string]] : [[strings, string], [objects, object]];
+  const stringFirst = [], objectFirst = [], string = () => console.log('cfp');
+  for (let n = 0; n < 20; n++) {
     await quiet();
-    first[0].push(block(first[1]));
+    const s1 = block(string), o1 = block(object);
+    stringFirst.push(o1 / s1);
     await quiet();
-    second[0].push(block(second[1]));
+    const o2 = block(object), s2 = block(string);
+    objectFirst.push(o2 / s2);
   }
-  return Math.min(...objects) / Math.min(...strings);
+  return Math.sqrt(median(stringFirst) * median(objectFirst));
 };
 (async () => { window.ratios = {small: await ratio((i) => console.log({i})), large: await ratio(() => console.log(big))}; })();
 </script>"""

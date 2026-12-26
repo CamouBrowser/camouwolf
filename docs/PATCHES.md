@@ -1,6 +1,6 @@
 # The patch series
 
-56 diffs in `browser/patches/`, applied in `series` order against the Chromium
+57 diffs in `browser/patches/`, applied in `series` order against the Chromium
 tag pinned in `browser/upstream.sh`.
 
 Two rules govern all of them:
@@ -689,20 +689,23 @@ Playwright driving this build under Xvfb, against the same input from the X
 server (XTest) and against what Chromium's native event builders produce on
 each OS:
 
+- **Text.** `fill()` and `insert_text()` are pasted, and a shifted character
+  holds Shift (0062).
+- **Points.** A mouse event lands on a device pixel, and a Windows or Linux
+  identity drops a move to the pixel the pointer is on (0063).
 - **Coalescing.** The renderer coalesces protocol mouse moves exactly as it
   coalesces native ones: moves sent faster than frames arrive as one
-  `pointermove` whose `getCoalescedEvents()` holds them all (up to 52 per frame
-  in a 1000 Hz burst). One event per move is the driver's pacing, since
-  Playwright awaits each move's acknowledgement, which comes a frame later.
-  Acknowledging early would let `mouse.move` return before the page saw it.
+  `pointermove` whose `getCoalescedEvents()` holds them all. Upstream answered
+  each move a frame later, when the page had it, so a client's moves arrived
+  one a frame. 0064 sends them at a 125 Hz mouse's pace and answers when
+  queued, holding the session's other commands until the page has the move.
 - **Event timestamps.** Chromium on Windows stamps an event with
   `EventTimeForNow()`, not the 15.6 ms message clock, so there is no tick to
   match. On X11 an event's `timeStamp` carries the X server's millisecond time,
   so every event shares one sub-millisecond fraction; protocol events do not.
   That matters only to a Linux identity and is not changed.
-- **Wheel units.** A Windows or Linux mouse wheel scrolls by pixels and
-  animates; a protocol wheel event is precise and jumps, like a touchpad. Only
-  the scroll's timing shows it; 0038 matches the values a page reads.
+- **Wheel units.** A protocol wheel event is one notched-mouse event of the
+  claimed OS, not precise, latched with the notches before it (0038).
 - **Drag source events.** Blink fires `drag` before each `dragover` for a
   protocol drag as for a native one; Playwright sends a single move.
 - **Pointer lock.** Headed, a locked pointer reports `movementX`/`movementY`
@@ -779,6 +782,7 @@ Datagrams between two peers on this host still flow: a send to the identity
 address goes to loopback, and loopback sources come back as the identity
 address. That holds for a socket on the wildcard too, which is every socket a
 page without capture permission opens (`test_webrtc_proxied.py`).
+`test_webrtc_interrupted.py` cuts all of it off at random moments.
 
 The launcher writes the exit IP from `geoip` to `webrtc:ipv4` or `webrtc:ipv6`
 for a proxied launch. A proxied context without either key has no network and
@@ -957,14 +961,21 @@ difference. Regression test: `tests/native/test_canvas_readback.py`.
 
 ### 0038 — protocol wheel ticks
 
-`content/browser/devtools/protocol/input_handler.cc`. A protocol wheel event
-(`Input.dispatchMouseEvent`, what `mouse.wheel` sends) is one tick whatever its
-delta, so `wheelDelta` was ±120 against any `deltaY`. Native builders count a
-tick per notch: Windows scrolls 100 px a notch, so `wheelDelta` is 1.2 times
-`deltaY`; Linux (Aura) counts a tick per 120 px, and macOS per 40 px
-(`kScrollbarPixelsPerCocoaTick`). Keyed on `navigator.platform`, as 0029 is,
-the tick count is the delta in those pixels. A launch with no config keeps
-upstream's.
+`content/browser/devtools/protocol/input_handler.cc`. A mouse wheel turns in
+notches, and a protocol wheel event (`Input.dispatchMouseEvent`, what
+`mouse.wheel` sends) is now one notched-mouse event of the claimed OS, as in
+Camoucat. 100 CSS px of the request is a notch (40 on macOS, a line), rounded to
+the nearest and at least one on an axis that moves. A notch gives what that OS's
+native builder gives: `deltaY` 100 on Windows (`web_input_event_builders_win.cc`),
+40 on macOS (`kScrollbarPixelsPerCocoaTick`) and 120 on Linux (Aura's
+`kWheelDelta`), with `wheelDeltaY` -120 a notch on each. Upstream sent the exact
+pixels as a precise, touchpad-like delta that jumped, with one tick a call
+whatever its size. The event is now not precise, so the page scrolls as for a
+wheel, and it goes through the view, which latches notches in a row into one
+scroll with one `scrollend`, as for a native wheel. Measured against stock
+Chromium turning an X11 wheel two notches: two `wheel` events of `deltaY` 120,
+one `scrollend`, 240 px. A launch with no config keeps upstream's event.
+`tests/playwright/test_input_events.py`.
 
 ### 0039 — protocol drag buttons
 
@@ -998,7 +1009,7 @@ proxy that wants a password refused every connection. The client now offers
 username/password (RFC 1929) beside no authentication when the launch gave
 credentials for that proxy, and sends them if the proxy picks that method; a
 refusal fails the connection. The page path (CONNECT) and WebRTC's relay
-(UDP ASSOCIATE) share the greeting and request builders.
+(UDP ASSOCIATE) share the greeting and request builders, as does QUIC's (0065).
 
 The launcher takes the credentials off the proxy Playwright sees and writes
 them to `proxy:socks5Credentials`, keyed by the proxy as `host:port` (lowercase,
@@ -1291,3 +1302,137 @@ changes no key, only answers. The host's answers are still computed, so each
 call costs what it does. The launcher claims `hybridTransport` off, because Web
 Bluetooth answers as a machine with no adapter (0019).
 `tests/native/test_webauthn_capabilities.py`.
+
+### 0062 — protocol text is pasted, shifted keys hold Shift
+
+`content/browser/devtools/protocol/input_handler.cc`,
+`third_party/blink/renderer/core/clipboard/system_clipboard.cc`,
+`third_party/blink/renderer/core/frame/web_local_frame_impl.cc`. Playwright's
+`fill()` and `keyboard.insert_text()` send `Input.insertText`, which committed
+the text as an IME composition: one `beforeinput`/`input` of `insertText` with
+no key at all, which no person produces. A person enters a whole string by
+pasting it, so, as in Camoucat, the text is pasted: Ctrl+V (Cmd+V for a
+`MacIntel` identity) goes down, the page's own paste runs, firing `paste` with
+the text as `text/plain` and then `insertFromPaste`, and the shortcut comes up.
+The paste reads a clipboard that holds only the text; the system clipboard is
+neither read nor written, and a page that cancels the `paste` keeps its text,
+as it would.
+
+A person holds Shift for a shifted character, and Playwright sends `A` or `!`
+alone. A key a US keyboard types with Shift now gets Shift around it when the
+client holds none: Shift goes down, the key comes with `shiftKey`, and Shift
+comes up after its release. A client that holds Shift itself, as a humanizing
+driver does, gets no second one.
+
+The modifier's lead, V's hold and the release's trail are drawn from a
+person's (Dhakal et al., CHI 2018), the figures Camoucat uses; they are one
+command's own events and never pace one command against the next. A page can
+go during these steps. Input still in them then ends with it and is answered as
+done, as upstream answers a key it had already sent: a key waiting for its Shift
+goes neither to the next page nor to the one leaving, which would never answer.
+A launch with no config keeps upstream's keys.
+`tests/playwright/test_input_events.py`,
+`tests/native/test_protocol_input_interrupted.py`.
+
+### 0063 — protocol mouse points are device pixels
+
+`content/browser/devtools/protocol/input_handler.cc`. A mouse moves in device
+pixels, and Playwright aims at an element's fractional centre (`clientX`
+76.01 against a mouse's 76). A protocol mouse event's point is now the device
+pixel the client's point falls in: whole CSS pixels at a scale of 1, a
+fraction of one above it. A Windows or Linux mouse never reports the pixel it
+is on again, and Playwright's click moves again to where its hover left the
+pointer, which gave the page a `pointermove` with no movement. Under a Windows
+or Linux identity a move to the pixel the pointer is on is dropped; a macOS
+mouse repeats positions, so a macOS identity sends it, as in Camoucat.
+`tests/playwright/test_input_events.py`.
+
+### 0064 — protocol moves are coalesced
+
+`content/browser/devtools/protocol/input_handler.cc`,
+`content/browser/devtools/devtools_session.cc`. A real mouse reports moves
+faster than frames, and the page gets one `pointermove` a frame whose
+`getCoalescedEvents()` carries them: stock Chromium under a 125 Hz XTest sweep
+coalesces 2 to 4 a frame. Upstream answered `Input.dispatchMouseEvent` for a
+move once the page had dispatched it, a frame later, so a client's moves
+(`mouse.move(x, y, steps=n)`) arrived one a frame, each by itself. As in
+Camoucat, a move is now sent at least 8 ms after the last, a 125 Hz mouse's
+reports, and one with no button held is answered as soon as the browser has
+queued it. So whatever the client does next still sees the move, the session
+holds the client's commands other than mouse and key events, in order, until
+the page has the move, or for at most 5 s if the page never takes it. Mouse and
+key events need no hold: the page gets them in the order they were sent. A
+move with a button held is answered as upstream, since the page decides at it
+whether a drag starts. A launch with no config keeps upstream's moves.
+A page that goes with a move pending drops it: the handler's cleanup repeats
+until every injector is gone, and one that waited for the page's answer froze
+the whole browser. The held commands are dispatched from a task of their own,
+since that cleanup also runs while the session is being torn down.
+`tests/playwright/test_input_events.py`,
+`tests/native/test_protocol_input_interrupted.py`.
+
+### 0065 — HTTP/3 through a SOCKS5 proxy
+
+`net/http/http_stream_factory_job.cc`, `net/quic/`, plus
+`browser/additions/camouwolfsocks/`. Chromium carries QUIC only over QUIC
+proxies, so behind a SOCKS5 proxy every request went over TCP and WebTransport
+failed, where Chrome at the exit speaks HTTP/3 to any origin that offers it.
+QUIC now goes through the proxy's UDP ASSOCIATE relay (RFC 1928 section 7). It
+needs no switch; an HTTP proxy, a SOCKS4 proxy, a proxy chain and an unproxied
+launch behave as before.
+
+- `Socks5UdpAssociation` makes the association and holds its control connection:
+  greeting, 0041's password, the relay address rules, a ten-second limit. 0031's
+  WebRTC socket uses the same class and the same datagram headers.
+- `Socks5UdpClientSocket` is the UDP socket a QUIC connection writes to. Each
+  connection has an association of its own, as each has a socket of its own
+  without a proxy. The origin's name goes to the proxy, which resolves it;
+  nothing is looked up here but the proxy's own name. Once the origin has
+  answered, datagrams go to the address it answered from, because a proxy may
+  resolve the name again for each datagram.
+- `QuicSessionPool::Socks5Job` makes the association, then the same handshake a
+  direct job makes.
+- `DedicatedWebTransportHttp3Client` does the same for a WebTransport session.
+
+**What the origin sees.** The ClientHello, the transport parameters and the
+packet sizes are the unproxied browser's. The relay header is on top of the
+packet, not taken out of it, so the hop to the relay may be fragmented where a
+direct packet may not. A proxy reached over IPv6 does not shorten the packets.
+Until a path is measured, QUIC repeats its ClientHello when no answer comes in
+the time a 100 ms round trip takes; the proxy's own round trip is added to that,
+so a slow proxy does not cause a repeat a machine at the exit would not send.
+The measured round trip is remembered for the next connection as it is without a
+proxy.
+
+**When TCP joins.** Until QUIC has worked for the context, TCP starts at once, as
+in stock. After that, stock gives QUIC a head start, counted from the end of the
+DNS lookup. Here it is counted from the relay being granted, or from half a
+second after asking if the proxy has not answered. A proxy that refuses UDP,
+ignores the request or drops the datagrams therefore costs a page nothing on its
+first requests, and Chrome then marks the origin's HTTP/3 broken as it does on a
+network that blocks UDP. If the proxy ends an association in use, the connection
+is closed at once and its requests are sent again over TCP.
+
+**Connections are not shared by address.** Chrome reuses a connection for
+another host when both resolve to one address. Here every connection's address is
+the proxy's, so that test is skipped; a connection is shared only when the server
+names the other host itself.
+
+**What differs from Chrome at the exit.**
+
+- HTTP/3 is learned from `Alt-Svc`, so the first connection to an origin is TCP,
+  except to the Google hosts Chrome already knows speak it.
+  Chrome can also learn it from the origin's HTTPS DNS record, before the first
+  connection. That record is not looked up behind a proxy: the lookup would leave
+  from this machine.
+- A connection does not move to a new port when its path degrades, and does not
+  follow a server's preferred address.
+- ECN marks reach the origin only if the proxy copies them.
+
+`tests/native/test_http3_proxied.py` runs a proxy and HTTP/3 origins of its own
+and checks each of these: the relay, the names, refusal, silence, dropped
+datagrams, a lost association, an HTTP proxy, two contexts on two proxies,
+WebTransport, and the handshake against an unproxied launch.
+`tests/native/test_http3_interrupted.py` closes pages, drops associations and
+answers with garbage at random moments, and checks that the network process
+lives through it.

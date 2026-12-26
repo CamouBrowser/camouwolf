@@ -37,6 +37,7 @@
 #include "net/base/network_interfaces.h"
 #include "net/dns/host_resolver.h"
 #include "net/proxy_resolution/proxy_info.h"
+#include "net/socket/camouwolf_socks5_udp.h"
 #include "net/socket/datagram_server_socket.h"
 #include "net/socket/socks5_client_socket.h"
 #include "net/socket/udp_server_socket.h"
@@ -46,7 +47,6 @@
 namespace net {
 class ClientSocketFactory;
 class ProxyResolutionRequest;
-class StreamSocket;
 class URLRequestContext;
 }  // namespace net
 
@@ -159,20 +159,8 @@ class ProxiedUdpSocket final : public net::DatagramServerSocket {
     net::IPEndPoint to;
   };
 
-  // The UDP ASSOCIATE handshake on the control connection.
-  void OnConnected(int result);
-  void OnMethod();
-  void OnAuthenticated();
-  void OnReplyHead();
-  void OnReply();
-  void Watch();
-  void Fail();
-  void Write(std::vector<uint8_t> bytes, base::OnceClosure then);
-  void DoWrite();
-  void OnWritten(int result);
-  void Read(size_t size, base::OnceClosure then);
-  void DoRead();
-  void OnRead(int result);
+  void OnAssociated(int result);
+  void OnAssociationClosed();
 
   void Queue(Outgoing datagram);
   void Pump();
@@ -200,13 +188,7 @@ class ProxiedUdpSocket final : public net::DatagramServerSocket {
   net::IPAddress loopback_;
 
   State state_ = State::kAssociating;
-  std::unique_ptr<net::StreamSocket> control_;
-  scoped_refptr<net::DrainableIOBuffer> control_out_;
-  scoped_refptr<net::IOBufferWithSize> control_buf_;
-  std::vector<uint8_t> control_in_;
-  size_t control_want_ = 0;
-  base::OnceClosure control_then_;
-  net::IPEndPoint relay_;
+  std::unique_ptr<net::Socks5UdpAssociation> association_;
 
   std::deque<Outgoing> out_;
   bool sending_ = false;

@@ -30,6 +30,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -120,6 +122,21 @@ def render(data: dict) -> str:
     return json.dumps(data, indent=1, ensure_ascii=False) + "\n"
 
 
+def camoufox_spec(repo: str) -> dict:
+    """camoufox's own pin. GitHub busy or unreachable is retried with backoff, then raised."""
+    for attempt in range(5):
+        try:
+            with urllib.request.urlopen(CAMOUFOX_SPEC.format(repo=repo), timeout=30) as resp:
+                return json.loads(resp.read())
+        except (urllib.error.URLError, TimeoutError) as e:
+            code = getattr(e, "code", None)
+            if attempt == 4 or (code is not None and code != 429 and code < 500):
+                raise
+            print(f"{repo}'s font-bundle.json: {e}; trying again", file=sys.stderr)
+        time.sleep(5 * 2**attempt)
+    raise AssertionError("unreachable")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--check", action="store_true",
@@ -131,8 +148,7 @@ def main() -> int:
         recorded = json.loads(OUT.read_text(encoding="utf-8"))
         spec = json.loads(SPEC.read_text(encoding="utf-8"))
         pinned = spec["sha256"]
-        with urllib.request.urlopen(CAMOUFOX_SPEC.format(repo=spec["repo"]), timeout=30) as resp:
-            camoufox = json.loads(resp.read())
+        camoufox = camoufox_spec(spec["repo"])
         if camoufox["sha256"] != pinned:
             print(f"camoufox now pins {camoufox['asset']} ({camoufox['sha256']}); copy its font-bundle.json "
                   "to browser/scripts/data/, re-extract and regenerate", file=sys.stderr)

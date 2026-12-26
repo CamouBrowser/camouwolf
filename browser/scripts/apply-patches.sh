@@ -61,6 +61,13 @@ install_if_changed "$REPO/browser/additions/camouwolfucrt/camouwolf_ucrt_pow_tab
 install_if_changed "$REPO/browser/additions/camouwolfp2p/camouwolf_proxied_p2p.h" "$SRC/services/network/p2p/camouwolf_proxied_p2p.h"
 install_if_changed "$REPO/browser/additions/camouwolfp2p/camouwolf_proxied_p2p.cc" "$SRC/services/network/p2p/camouwolf_proxied_p2p.cc"
 
+# UDP through a SOCKS5 proxy (patch 0065), for QUIC and for the WebRTC relay
+# above: whole files with no upstream counterpart.
+install_if_changed "$REPO/browser/additions/camouwolfsocks/camouwolf_socks5_udp.h" "$SRC/net/socket/camouwolf_socks5_udp.h"
+install_if_changed "$REPO/browser/additions/camouwolfsocks/camouwolf_socks5_udp.cc" "$SRC/net/socket/camouwolf_socks5_udp.cc"
+install_if_changed "$REPO/browser/additions/camouwolfsocks/camouwolf_socks5_quic_job.h" "$SRC/net/quic/camouwolf_socks5_quic_job.h"
+install_if_changed "$REPO/browser/additions/camouwolfsocks/camouwolf_socks5_quic_job.cc" "$SRC/net/quic/camouwolf_socks5_quic_job.cc"
+
 # Another CPU's arithmetic in Skia and Opus (the cpu:identity patch): recorded
 # estimate tables and x86 builds of their AArch64 code, each laid out as the
 # library's own tree.

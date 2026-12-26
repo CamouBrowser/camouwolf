@@ -101,6 +101,25 @@ def test_remote_servers_launch_the_build_through_the_launcher(monkeypatch, tmp_p
     assert not pw_camouwolf_plugin.install_remote_server(Path("/b/camouwolf"), "linux", [types.SimpleNamespace()])
 
 
+def test_the_tracing_test_waits_for_its_screenshot() -> None:
+    import asyncio
+    import types
+
+    from ci import pw_camouwolf_plugin as plugin
+
+    counts = []
+
+    async def rafraf(target, count=1):  # noqa: ANN001, ANN202
+        counts.append((target, count))
+
+    module = types.SimpleNamespace(rafraf=rafraf)
+    assert plugin.install_tracing_wait([module])
+    assert plugin.install_tracing_wait([module])  # wrapped once, however often it is collected
+    asyncio.run(module.rafraf("page"))
+    assert counts == [("page", plugin._TRACING_FRAMES)]
+    assert not plugin.install_tracing_wait([types.SimpleNamespace()])
+
+
 def test_shards_partition_the_suite() -> None:
     ids = [f"tests/async/test_{i}.py::test_{j}" for i in range(40) for j in range(10)]
     total = 6
@@ -134,6 +153,14 @@ def test_skip_reason_matches_parametrized_ids() -> None:
     assert skip_reason("tests/async/test_a.py::test_xy[chromium]", entries) is None
     assert skip_reason("tests/sync/test_b.py::test_any", entries) == "r2"
     assert skip_reason("tests/sync/test_c.py::test_any", entries) is None
+
+
+def test_what_checks_a_skiplist_entry_exists() -> None:
+    """The audit leaves a `checked_by` entry to the test it names, so that test has to be there."""
+    named = [entry["checked_by"] for entry in load_skiplist(REPO_ROOT / "ci" / "skiplist.yml") if "checked_by" in entry]
+    for node in named:
+        path, _, name = node.partition("::")
+        assert name and re.search(rf"^(?:async )?def {re.escape(name)}\(", (REPO_ROOT / path).read_text(), re.M), node
 
 
 def test_validate_skiplist_rejects_an_empty_reason(tmp_path: Path) -> None:
@@ -290,6 +317,76 @@ def test_the_launchers_wait_for_a_browser_release_that_failed() -> None:
     assert "needs.publish-browser.result == 'success'" in gate
     for skip in re.findall(r"[^(|]*needs\.publish-browser\.result == 'skipped'[^)|]*", gate):
         assert "!inputs.browser" in skip, gate
+
+
+def test_signed_executables_replace_theirs_and_every_other_entry_is_kept(tmp_path: Path) -> None:
+    def entry(name: str, mode: int) -> zipfile.ZipInfo:
+        info = zipfile.ZipInfo(name, date_time=(2026, 11, 1, 12, 0, 0))
+        info.create_system = 3
+        info.external_attr = mode << 16
+        info.compress_type = zipfile.ZIP_DEFLATED
+        return info
+
+    package = tmp_path / "camouwolf-win.x86_64.zip"
+    with zipfile.ZipFile(package, "w") as z:
+        z.writestr(entry("camouwolf/camouwolf.exe", 0o100755), b"unsigned exe")
+        z.writestr(entry("camouwolf/chrome.dll", 0o100644), b"unsigned dll")
+        z.writestr(entry("camouwolf/version.json", 0o100644), b"{}")
+    before = {i.filename: i for i in zipfile.ZipFile(package).infolist()}
+
+    out = tmp_path / "pe"
+    release.main(["pe-extract", "--zip", str(package), "--dir", str(out)])
+    signed = {"camouwolf/camouwolf.exe": b"signed exe", "camouwolf/chrome.dll": b"signed dll"}
+    assert {p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()} == set(signed)
+    for name, data in signed.items():
+        (out / name).write_bytes(data)
+    release.main(["pe-replace", "--zip", str(package), "--dir", str(out)])
+
+    assert run_build.checksum_ok(package)
+    with zipfile.ZipFile(package) as z:
+        assert [i.filename for i in z.infolist()] == list(before)
+        assert z.read("camouwolf/version.json") == b"{}"
+        for name, data in signed.items():
+            assert z.read(name) == data
+        for info in z.infolist():
+            assert info.external_attr == before[info.filename].external_attr
+
+
+def test_a_package_without_executables_is_refused(tmp_path: Path) -> None:
+    package = tmp_path / "camouwolf-lin.x86_64.zip"
+    with zipfile.ZipFile(package, "w") as z:
+        z.writestr("camouwolf/camouwolf", b"elf")
+    with pytest.raises(SystemExit):
+        release.main(["pe-extract", "--zip", str(package), "--dir", str(tmp_path / "pe")])
+
+
+def test_a_configured_signing_job_must_pass_before_the_browser_is_published() -> None:
+    jobs = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "release.yml").read_text())["jobs"]
+    assert "vars.ARTIFACT_SIGNING_ACCOUNT != ''" in jobs["sign-windows"]["if"]
+    windows = {t.arch for t in targets.TARGETS.values() if t.os == "windows" and t.enabled}
+    assert set(jobs["sign-windows"]["strategy"]["matrix"]["arch"]) == windows
+    publish = jobs["publish-browser"]
+    assert "sign-windows" in publish["needs"]
+    assert "needs.sign-windows.result == 'success'" in publish["if"]
+
+
+def test_every_browser_release_declares_its_interface(tmp_path) -> None:
+    import yaml
+
+    # The launchers read the interface at install, and record a release that
+    # declares none as interface 1: such a build got no proxy:httpCredentials,
+    # and its proxy's 407 failed the page.
+    assert release.manifest("v1-2", "abc")["interface"] == release.browser_interface() >= 3
+    (tmp_path / "browser").mkdir()
+    (tmp_path / "browser" / "INTERFACE").write_text("# a comment\n3\n4\n")
+    with pytest.raises(ValueError, match="one integer"):
+        release.browser_interface(tmp_path)
+    steps = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "release.yml").read_text())["jobs"]["publish-browser"]["steps"]
+    runs = [step.get("run", "") for step in steps]
+    declare = next(i for i, run in enumerate(runs) if "ci.release manifest" in run and "artifacts/manifest.json" in run)
+    publish = next(i for i, run in enumerate(runs) if "gh release create" in run)
+    assert declare < publish
+    assert "python3 -m ci.release interface" in (REPO_ROOT / "scripts" / "release-camouwolf.sh").read_text()
 
 
 def test_archive_name_matches_the_packaging_script() -> None:
@@ -805,3 +902,45 @@ def test_a_published_build_is_compiled_by_the_run_that_publishes_it() -> None:
     build = yaml.safe_load((workflows / "build-browser.yml").read_text())
     # yaml reads the `on:` key as True.
     assert build[True]["workflow_call"]["inputs"]["reuse"]["default"] is False
+
+
+def test_a_package_with_a_path_outside_it_is_refused(tmp_path: Path) -> None:
+    package = tmp_path / "win.zip"
+    with zipfile.ZipFile(package, "w") as z:
+        z.writestr("../outside.exe", b"pe")
+    with pytest.raises(SystemExit):
+        release.main(["pe-extract", "--zip", str(package), "--dir", str(tmp_path / "pe")])
+
+
+def test_the_font_pin_check_outlasts_a_busy_github(monkeypatch):
+    """A 503 is asked again, up to a limit; a 404 is an answer."""
+    import io
+    import urllib.error
+
+    path = REPO_ROOT / "scripts" / "gen-bundle-fonts.py"
+    spec = importlib.util.spec_from_file_location("gen_bundle_fonts", path)
+    fonts = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fonts)
+    monkeypatch.setattr(fonts.time, "sleep", lambda _: None)
+    asked = []
+
+    def answers(*codes):
+        left = list(codes)
+        asked.clear()
+
+        def urlopen(url, timeout):
+            asked.append(url)
+            code = left.pop(0)
+            if code != 200:
+                raise urllib.error.HTTPError(url, code, "no", None, None)
+            return io.BytesIO(b'{"sha256": "x"}')
+
+        monkeypatch.setattr(fonts.urllib.request, "urlopen", urlopen)
+
+    answers(503, 429, 200)
+    assert fonts.camoufox_spec("o/r") == {"sha256": "x"} and len(asked) == 3
+    for codes in ((404,), (503,) * 5):
+        answers(*codes)
+        with pytest.raises(urllib.error.HTTPError):
+            fonts.camoufox_spec("o/r")
+        assert len(asked) == len(codes)

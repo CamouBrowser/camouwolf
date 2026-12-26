@@ -110,6 +110,15 @@ module aliased, the pin read is the wrapper's, both commands run, the npm and
 PyPI versions in lockstep). Raising the pin is a pull request here, after
 camoucore has published that version.
 
+The browser declares which launchers can drive it in
+[`browser/INTERFACE`](../browser/INTERFACE), one integer.
+`release.yml` publishes it as the release's `manifest.json` asset, and
+`scripts/release-camouwolf.sh` writes it into each bundle's `version.json`. A
+launcher accepts browsers from its `MIN_INTERFACE` up to its `INTERFACE`, and
+writes a config key only to a build whose interface reads it. A release or
+bundle that declares none is interface 1. Raise it when the browser starts to
+read a key that older builds ignore.
+
 Every job installs the driver the same way, `python3 -m ci.driver` (through
 [`.github/actions/driver`](../.github/actions/driver/action.yml), or `ci.suite`
 for the upstream suite's interpreter):
@@ -226,6 +235,46 @@ Each wrapper pins one exact camoucore release, so `ci.release lib-plan`
 refuses while `ci/driver-ref` is set or that camoucore is missing from PyPI or
 npm, and the build checks the built files against the contract with that
 camoucore from the registries.
+
+### Signing
+
+`sign-windows` signs with [Azure Artifact
+Signing](https://learn.microsoft.com/azure/artifact-signing/). The certificate
+names the publisher whose identity Microsoft validated. It lives three days, so
+every signature is timestamped. Windows checks the signature when it runs a
+file; no page can see it. While the
+`ARTIFACT_SIGNING_ACCOUNT` variable is unset the job is skipped and the packages
+are published unsigned; once it is set, a failure to sign stops the release. One-time setup:
+
+1. In a pay-as-you-go Azure subscription, create an Artifact Signing account
+   and pass its organization identity validation.
+2. Create a **Public Trust** certificate profile on the validated identity.
+3. Create a user-assigned managed identity (unlike an app registration, it can
+   never hold a password). Give it the **Artifact Signing Certificate Profile
+   Signer** role on the certificate profile, and a federated credential with the
+   issuer `https://token.actions.githubusercontent.com` and the subject
+   `repo:CamouBrowser@321896081/camouwolf@1463336364:environment:release-signing`.
+   GitHub puts the IDs in the subject; `gh api
+   repos/CamouBrowser/camouwolf/actions/oidc/customization/sub` prints the prefix.
+4. In the repository, create the `release-signing` environment and limit its
+   deployment branches to `main`. Without that limit, a workflow on any branch
+   could sign its own files as the publisher.
+5. Set these repository variables, `ARTIFACT_SIGNING_ACCOUNT` last. They are
+   identifiers, not secrets:
+
+   | Variable | Value |
+   |---|---|
+   | `AZURE_CLIENT_ID` | The managed identity's client ID |
+   | `AZURE_TENANT_ID` | The Entra tenant ID |
+   | `AZURE_SUBSCRIPTION_ID` | The subscription holding the signing account |
+   | `ARTIFACT_SIGNING_ENDPOINT` | The account's region endpoint, such as `https://eus.codesigning.azure.net/` |
+   | `ARTIFACT_SIGNING_ACCOUNT` | The signing account's name |
+   | `ARTIFACT_SIGNING_PROFILE` | The certificate profile's name |
+
+`python3 -m ci.release pe-extract --zip <package> --dir <dir>` and `pe-replace`
+with the same arguments take the files out of a
+package and put the signed ones back, keeping every entry's Unix mode and
+rewriting the archive's `.sha256`.
 
 Not carried over from the pipeline this one is modelled on: a scheduled release
 train, promotion of a prerelease to stable without a rebuild, and publishing

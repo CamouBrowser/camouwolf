@@ -1,0 +1,443 @@
+diff --git a/net/BUILD.gn b/net/BUILD.gn
+--- a/net/BUILD.gn
++++ b/net/BUILD.gn
+@@ -986,6 +986,8 @@
+     "quic/quic_session_pool_job.h",
+     "quic/quic_session_pool_proxy_job.cc",
+     "quic/quic_session_pool_proxy_job.h",
++    "quic/camouwolf_socks5_quic_job.cc",
++    "quic/camouwolf_socks5_quic_job.h",
+     "quic/quic_socket_config_step.cc",
+     "quic/quic_socket_config_step.h",
+     "quic/set_quic_flag.cc",
+@@ -1065,6 +1067,8 @@
+     "socket/socket_pool_additional_capacity.h",
+     "socket/socket_tag.cc",
+     "socket/socket_tag.h",
++    "socket/camouwolf_socks5_udp.cc",
++    "socket/camouwolf_socks5_udp.h",
+     "socket/socks5_client_socket.cc",
+     "socket/socks5_client_socket.h",
+     "socket/socks_client_socket.cc",
+diff --git a/net/http/http_stream_factory_job.cc b/net/http/http_stream_factory_job.cc
+--- a/net/http/http_stream_factory_job.cc
++++ b/net/http/http_stream_factory_job.cc
+@@ -45,6 +45,7 @@
+ #include "net/quic/bidirectional_stream_quic_impl.h"
+ #include "net/quic/quic_http_stream.h"
+ #include "net/quic/quic_session_key.h"
++#include "net/socket/camouwolf_socks5_udp.h"  // CAMOUWOLF
+ #include "net/socket/client_socket_handle.h"
+ #include "net/socket/client_socket_pool_manager.h"
+ #include "net/socket/connect_job.h"
+@@ -739,8 +740,10 @@
+ int HttpStreamFactory::Job::DoInitConnectionImpl() {
+   DCHECK(!connection_->is_initialized());
+ 
++  // CAMOUWOLF: a SOCKS5 proxy relays UDP, and QUIC with it.
+   if (using_quic_ && !proxy_info_.is_direct() &&
+-      !proxy_info_.proxy_chain().Last().is_quic()) {
++      !proxy_info_.proxy_chain().Last().is_quic() &&
++      !IsSocks5Proxy(proxy_info_.proxy_chain())) {
+     // QUIC can not be spoken to non-QUIC proxies.  This error should not be
+     // user visible, because the non-alternative Job should be resumed.
+     return ERR_NO_SUPPORTED_PROXIES;
+@@ -865,7 +868,8 @@
+       (job_type_ == DNS_ALPN_H3) || (job_type_ == PRECONNECT_DNS_ALPN_H3);
+ 
+   ProxyChain proxy_chain = proxy_info_.proxy_chain();
+-  if (!proxy_chain.is_direct()) {
++  // CAMOUWOLF: or over a SOCKS5 proxy's UDP relay.
++  if (!proxy_chain.is_direct() && !IsSocks5Proxy(proxy_chain)) {
+     // We only support proxying QUIC over QUIC. While MASQUE defines mechanisms
+     // to carry QUIC traffic over non-QUIC proxies, the performance of these
+     // mechanisms would be worse than simply using H/1 or H/2 to reach the
+diff --git a/net/quic/quic_session_attempt.h b/net/quic/quic_session_attempt.h
+--- a/net/quic/quic_session_attempt.h
++++ b/net/quic/quic_session_attempt.h
+@@ -19,6 +19,7 @@
+ #include "net/dns/public/resolution_details.h"
+ #include "net/quic/quic_chromium_client_session.h"
+ #include "net/quic/quic_session_alias_key.h"
++#include "net/socket/datagram_client_socket.h"  // CAMOUWOLF
+ #include "net/spdy/multiplexed_session_creation_initiator.h"
+ #include "net/third_party/quiche/src/quiche/quic/core/quic_versions.h"
+ 
+@@ -106,6 +107,12 @@
+   QuicSessionAttempt(const QuicSessionAttempt&) = delete;
+   QuicSessionAttempt& operator=(const QuicSessionAttempt&) = delete;
+ 
++  // CAMOUWOLF: called before Start() to connect over a SOCKS5 proxy's relay
++  // instead of a socket of the pool's.
++  void set_relayed_socket(std::unique_ptr<DatagramClientSocket> socket) {
++    relayed_socket_ = std::move(socket);
++  }
++
+   int Start(CompletionOnceCallback callback);
+ 
+   // Cancels an in-flight attempt without invoking its completion callback.
+@@ -185,6 +192,9 @@
+   std::set<std::string> dns_aliases_;
+   std::unique_ptr<QuicCryptoClientConfigHandle> crypto_client_config_handle_;
+ 
++  // CAMOUWOLF: through a SOCKS5 proxy, the socket to connect with.
++  std::unique_ptr<DatagramClientSocket> relayed_socket_;
++
+   // Fields only used for session attempts to a proxy.
+   std::unique_ptr<QuicChromiumClientStream::Handle> proxy_stream_;
+   const raw_ptr<const HttpUserAgentSettings> http_user_agent_settings_;
+diff --git a/net/quic/quic_session_attempt.cc b/net/quic/quic_session_attempt.cc
+--- a/net/quic/quic_session_attempt.cc
++++ b/net/quic/quic_session_attempt.cc
+@@ -19,6 +19,7 @@
+ #include "net/quic/address_utils.h"
+ #include "net/quic/quic_http_stream.h"
+ #include "net/quic/quic_session_pool.h"
++#include "net/socket/camouwolf_socks5_udp.h"  // CAMOUWOLF
+ #include "net/spdy/multiplexed_session_creation_initiator.h"
+ #include "net/third_party/quiche/src/quiche/quic/core/quic_versions.h"
+ 
+@@ -246,7 +247,9 @@
+         std::move(proxy_stream_), std::move(user_agent), net_log(), network_,
+         session_creation_initiator_, quic_connection_reuse_details_);
+   } else {
+-    if (base::FeatureList::IsEnabled(net::features::kAsyncQuicSession)) {
++    // CAMOUWOLF: a relayed socket has nothing left to wait for.
++    if (!relayed_socket_ &&
++        base::FeatureList::IsEnabled(net::features::kAsyncQuicSession)) {
+       return pool()->CreateSessionAsync(
+           base::BindOnce(&QuicSessionAttempt::HandleCreateSessionResult,
+                          weak_ptr_factory_.GetWeakPtr()),
+@@ -261,7 +264,7 @@
+         ip_endpoint_, metadata_, dns_resolution_start_time_,
+         dns_resolution_end_time_, resolution_details_, net_log(), &session_,
+         &network_, session_creation_initiator_, quic_connection_reuse_details_,
+-        connection_management_config_);
++        connection_management_config_, std::move(relayed_socket_));
+ 
+     DVLOG(1) << "Created session on network: " << network_;
+   }
+@@ -428,10 +431,15 @@
+   // to check for cross-origin IP pooling. If there is an active session for
+   // this IP with a matching certificate, use the existing session instead of
+   // establishing a new one.
++  // CAMOUWOLF: through a SOCKS5 proxy the peer is the proxy, whichever server
++  // is behind it, so its address matches nothing.
++  std::vector<IPEndPoint> peer;
++  if (!IsSocks5Proxy(key().session_key().proxy_chain())) {
++    peer.push_back(ToIPEndPoint(session_->connection()->peer_address()));
++  }
+   if (QuicChromiumClientSession* matching_session =
+-          pool()->HasMatchingIpSession(
+-              key(), {ToIPEndPoint(session_->connection()->peer_address())},
+-              /*aliases=*/{}, use_dns_aliases_)) {
++          pool()->HasMatchingIpSession(key(), peer, /*aliases=*/{},
++                                       use_dns_aliases_)) {
+     QuicSessionPool::LogConnectionIpPooling(true);
+     session_->connection()->CloseConnection(
+         quic::QUIC_CONNECTION_IP_POOLED,
+diff --git a/net/quic/quic_session_pool.h b/net/quic/quic_session_pool.h
+--- a/net/quic/quic_session_pool.h
++++ b/net/quic/quic_session_pool.h
+@@ -605,6 +605,7 @@
+   class DirectJob;
+   class EndpointConnector;
+   class ProxyJob;
++  class Socks5Job;  // CAMOUWOLF
+   class QuicCryptoClientConfigOwner;
+   class CryptoClientConfigHandle;
+   friend class QuicSessionAttempt;
+@@ -694,7 +695,9 @@
+       MultiplexedSessionCreationInitiator session_creation_initiator,
+       QuicConnectionReuseDetails quic_connection_reuse_details,
+       std::optional<ConnectionManagementConfig> connection_management_config =
+-          std::nullopt);
++          std::nullopt,
++      // CAMOUWOLF: the socket to connect, instead of one the pool makes.
++      std::unique_ptr<DatagramClientSocket> socket = nullptr);
+   // Note: QUIC session create methods that complete asynchronously, we can't
+   // pass raw pointers as parameters because we can't guarantee that these raw
+   // pointers outlive `this` since we use nested callbacks in these methods. See
+diff --git a/net/quic/quic_session_pool.cc b/net/quic/quic_session_pool.cc
+--- a/net/quic/quic_session_pool.cc
++++ b/net/quic/quic_session_pool.cc
+@@ -57,6 +57,7 @@
+ #include "net/log/net_log_source_type.h"
+ #include "net/nqe/network_quality_estimator.h"
+ #include "net/quic/address_utils.h"
++#include "net/quic/camouwolf_socks5_quic_job.h"  // CAMOUWOLF
+ #include "net/quic/crypto/proof_verifier_chromium.h"
+ #include "net/quic/properties_based_quic_server_info.h"
+ #include "net/quic/quic_chromium_alarm_factory.h"
+@@ -73,6 +74,7 @@
+ #include "net/quic/quic_session_pool_direct_job.h"
+ #include "net/quic/quic_session_pool_job.h"
+ #include "net/quic/quic_session_pool_proxy_job.h"
++#include "net/socket/camouwolf_socks5_udp.h"  // CAMOUWOLF
+ #include "net/socket/client_socket_factory.h"
+ #include "net/socket/next_proto.h"
+ #include "net/socket/socket_performance_watcher.h"
+@@ -1011,6 +1013,14 @@
+           cert_verify_flags, session_creation_initiator,
+           quic_connection_reuse_details, management_config, net_log);
+     }
++  } else if (IsSocks5Proxy(session_key.proxy_chain())) {
++    // CAMOUWOLF: over the proxy's UDP relay. See docs/PATCHES.md, 0065.
++    job = std::make_unique<Socks5Job>(
++        this, quic_version, std::move(key), *proxy_annotation_tag,
++        session_creation_initiator, quic_connection_reuse_details,
++        management_config,
++        CreateCryptoConfigHandle(QuicCryptoClientConfigKey(session_key)),
++        priority, cert_verify_flags, net_log);
+   } else {
+     job = std::make_unique<ProxyJob>(
+         this, quic_version, std::move(key), *proxy_annotation_tag,
+@@ -2190,12 +2200,16 @@
+     handles::NetworkHandle* network,
+     MultiplexedSessionCreationInitiator session_creation_initiator,
+     QuicConnectionReuseDetails quic_connection_reuse_details,
+-    std::optional<ConnectionManagementConfig> connection_management_config) {
++    std::optional<ConnectionManagementConfig> connection_management_config,
++    std::unique_ptr<DatagramClientSocket> socket) {
+   *session = nullptr;
+   // TODO(crbug.com/40256842): This logic only knows how to try one IP
+   // endpoint.
+-  std::unique_ptr<DatagramClientSocket> socket(CreateSocket(
+-      key.session_key().target_network(), net_log.net_log(), net_log.source()));
++  // CAMOUWOLF: see quic_session_pool.h.
++  if (!socket) {
++    socket = CreateSocket(key.session_key().target_network(), net_log.net_log(),
++                          net_log.source());
++  }
+ 
+   // If migrate_sessions_on_network_change_v2 is on, passing in
+   // handles::kInvalidNetworkHandle will bind the socket to the default network.
+@@ -2683,7 +2697,8 @@
+     const ProxyChain& proxy_chain) const {
+   // ServerNetworkStats are not partitioned by proxy chain, so only use them
+   // for direct connections to avoid mixing measurements from different paths.
+-  if (!proxy_chain.is_direct()) {
++  // CAMOUWOLF: a context's SOCKS5 proxy is its one path, as a network is.
++  if (!proxy_chain.is_direct() && !IsSocks5Proxy(proxy_chain)) {
+     return nullptr;
+   }
+   url::SchemeHostPort server("https", server_id.host(), server_id.port());
+@@ -2847,7 +2862,8 @@
+   // them for direct connections to avoid mixing measurements from different
+   // paths.
+   const bool record_network_stats =
+-      session->quic_session_key().proxy_chain().is_direct();
++      session->quic_session_key().proxy_chain().is_direct() ||
++      IsSocks5Proxy(session->quic_session_key().proxy_chain());  // CAMOUWOLF
+ 
+   if (session->OneRttKeysAvailable()) {
+     http_server_properties_->ConfirmAlternativeService(
+diff --git a/net/quic/quic_chromium_client_session.cc b/net/quic/quic_chromium_client_session.cc
+--- a/net/quic/quic_chromium_client_session.cc
++++ b/net/quic/quic_chromium_client_session.cc
+@@ -63,6 +63,7 @@
+ #include "net/quic/quic_server_info.h"
+ #include "net/quic/quic_session_attempt_manager.h"
+ #include "net/quic/quic_session_pool.h"
++#include "net/socket/camouwolf_socks5_udp.h"  // CAMOUWOLF
+ #include "net/socket/datagram_client_socket.h"
+ #include "net/spdy/multiplexed_session_creation_initiator.h"
+ #include "net/spdy/spdy_http_utils.h"
+@@ -1169,7 +1170,10 @@
+                                     net_log_.source());
+ 
+   IPEndPoint address;
+-  if (socket_raw && socket_raw->GetLocalAddress(&address) == OK &&
++  // CAMOUWOLF: the address family of the hop to a SOCKS5 proxy says nothing of
++  // the path past it, so the packets keep their usual size.
++  if (socket_raw && !IsSocks5Proxy(session_key_.proxy_chain()) &&
++      socket_raw->GetLocalAddress(&address) == OK &&
+       address.GetFamily() == ADDRESS_FAMILY_IPV6) {
+     connection->SetMaxPacketLength(connection->max_packet_length() -
+                                    kAdditionalOverheadForIPv6);
+diff --git a/net/quic/dedicated_web_transport_http3_client.h b/net/quic/dedicated_web_transport_http3_client.h
+--- a/net/quic/dedicated_web_transport_http3_client.h
++++ b/net/quic/dedicated_web_transport_http3_client.h
+@@ -25,6 +25,7 @@
+ #include "net/quic/quic_event_logger.h"
+ #include "net/quic/web_transport_client.h"
+ #include "net/quic/web_transport_error.h"
++#include "net/socket/camouwolf_socks5_udp.h"  // CAMOUWOLF
+ #include "net/socket/client_socket_factory.h"
+ #include "net/third_party/quiche/src/quiche/common/http/http_header_block.h"
+ #include "net/third_party/quiche/src/quiche/quic/core/crypto/quic_crypto_client_config.h"
+@@ -137,6 +138,8 @@
+     CONNECT_STATE_RESOLVE_HOST_COMPLETE,
+     CONNECT_STATE_CHECK_LOCAL_NETWORK_ACCESS,
+     CONNECT_STATE_CHECK_LOCAL_NETWORK_ACCESS_COMPLETE,
++    CONNECT_STATE_ASSOCIATE,           // CAMOUWOLF
++    CONNECT_STATE_ASSOCIATE_COMPLETE,  // CAMOUWOLF
+     CONNECT_STATE_CONNECT,
+     CONNECT_STATE_CONNECT_CONFIGURE,
+     CONNECT_STATE_CONNECT_COMPLETE,
+@@ -159,6 +162,10 @@
+   // Run Local Network Access checks before initiating connection.
+   int DoLocalNetworkAccessCheck();
+   int DoLocalNetworkAccessCheckComplete(int rv);
++  // CAMOUWOLF: a UDP relay from the SOCKS5 proxy, when there is one. See
++  // docs/PATCHES.md, 0065.
++  int DoAssociate();
++  int DoAssociateComplete(int rv);
+   // Establishes the QUIC connection.
+   int DoConnect();
+   int DoConnectConfigure(int rv);
+@@ -217,6 +224,11 @@
+   std::unique_ptr<HttpResponseInfo> http_response_info_;
+ 
+   ProxyInfo proxy_info_;
++  // CAMOUWOLF: the relay until the socket takes it, the address QUIC knows the
++  // server by, and what the proxy adds to a round trip.
++  std::unique_ptr<Socks5UdpAssociation> association_;
++  IPEndPoint proxy_address_;
++  base::TimeDelta proxy_round_trip_;
+   std::unique_ptr<ProxyResolutionRequest> proxy_resolution_request_;
+   std::unique_ptr<HostResolver::ResolveHostRequest> resolve_host_request_;
+ 
+diff --git a/net/quic/dedicated_web_transport_http3_client.cc b/net/quic/dedicated_web_transport_http3_client.cc
+--- a/net/quic/dedicated_web_transport_http3_client.cc
++++ b/net/quic/dedicated_web_transport_http3_client.cc
+@@ -672,6 +672,13 @@
+       case CONNECT_STATE_CHECK_LOCAL_NETWORK_ACCESS_COMPLETE:
+         rv = DoLocalNetworkAccessCheckComplete(rv);
+         break;
++      case CONNECT_STATE_ASSOCIATE:
++        DCHECK_EQ(rv, OK);
++        rv = DoAssociate();
++        break;
++      case CONNECT_STATE_ASSOCIATE_COMPLETE:
++        rv = DoAssociateComplete(rv);
++        break;
+       case CONNECT_STATE_CONNECT:
+         DCHECK_EQ(rv, OK);
+         rv = DoConnect();
+@@ -755,7 +762,8 @@
+     return rv;
+ 
+   // If a proxy is configured, we fail the connection.
+-  if (!proxy_info_.is_direct())
++  // CAMOUWOLF: unless it is a SOCKS5 proxy, which relays UDP.
++  if (!proxy_info_.is_direct() && !IsSocks5Proxy(proxy_info_.proxy_chain()))
+     return ERR_TUNNEL_CONNECTION_FAILED;
+ 
+   next_connect_state_ = CONNECT_STATE_RESOLVE_HOST;
+@@ -765,9 +773,16 @@
+ int DedicatedWebTransportHttp3Client::DoResolveHost() {
+   next_connect_state_ = CONNECT_STATE_RESOLVE_HOST_COMPLETE;
+   HostResolver::ResolveHostParameters parameters;
+-  resolve_host_request_ = context_->host_resolver()->CreateRequest(
+-      url::SchemeHostPort(url_), anonymization_key_, target_network_, net_log_,
+-      std::nullopt);
++  if (IsSocks5Proxy(proxy_info_.proxy_chain())) {
++    // CAMOUWOLF: the proxy's name; the server's is the proxy's to resolve.
++    resolve_host_request_ = context_->host_resolver()->CreateRequest(
++        proxy_info_.proxy_chain().First().host_port_pair(), anonymization_key_,
++        target_network_, net_log_, std::nullopt);
++  } else {
++    resolve_host_request_ = context_->host_resolver()->CreateRequest(
++        url::SchemeHostPort(url_), anonymization_key_, target_network_,
++        net_log_, std::nullopt);
++  }
+   return resolve_host_request_->Start(base::BindOnce(
+       &DedicatedWebTransportHttp3Client::DoLoop, base::Unretained(this)));
+ }
+@@ -777,7 +792,35 @@
+     return rv;
+ 
+   DCHECK(!resolve_host_request_->GetAddressResults().empty());
+-  next_connect_state_ = CONNECT_STATE_CHECK_LOCAL_NETWORK_ACCESS;
++  // CAMOUWOLF: the server's address is not known behind a proxy, and the
++  // proxy's is not what the page is asking for.
++  next_connect_state_ = IsSocks5Proxy(proxy_info_.proxy_chain())
++                            ? CONNECT_STATE_ASSOCIATE
++                            : CONNECT_STATE_CHECK_LOCAL_NETWORK_ACCESS;
++  return OK;
++}
++
++int DedicatedWebTransportHttp3Client::DoAssociate() {
++  next_connect_state_ = CONNECT_STATE_ASSOCIATE_COMPLETE;
++  association_ = std::make_unique<Socks5UdpAssociation>(
++      resolve_host_request_->GetAddressResults(),
++      Socks5CredentialsFor(proxy_info_.proxy_chain().First().host_port_pair()),
++      context_->GetNetworkSessionContext()->client_socket_factory,
++      NetworkTrafficAnnotationTag(proxy_info_.traffic_annotation()),
++      net_log_.net_log());
++  // It may complete, and this be deleted, before Start() returns.
++  association_->Start(base::BindOnce(&DedicatedWebTransportHttp3Client::DoLoop,
++                                     base::Unretained(this)));
++  return ERR_IO_PENDING;
++}
++
++int DedicatedWebTransportHttp3Client::DoAssociateComplete(int rv) {
++  if (rv != OK) {
++    return rv;
++  }
++  proxy_address_ = association_->proxy();
++  proxy_round_trip_ = association_->round_trip();
++  next_connect_state_ = CONNECT_STATE_CONNECT;
+   return OK;
+ }
+ 
+@@ -807,16 +850,25 @@
+ 
+   // TODO(vasilvv): consider unifying parts of this code with QuicSocketFactory
+   // (which currently has a lot of code specific to QuicChromiumClientSession).
+-  socket_ = context_->GetNetworkSessionContext()
+-                ->client_socket_factory->CreateDatagramClientSocket(
+-                    DatagramSocket::DEFAULT_BIND, target_network_,
+-                    net_log_.net_log(), net_log_.source());
++  if (association_) {  // CAMOUWOLF
++    socket_ = std::make_unique<Socks5UdpClientSocket>(
++        std::move(association_), HostPortPair::FromURL(url_),
++        net_log_.net_log());
++  } else {
++    socket_ = context_->GetNetworkSessionContext()
++                  ->client_socket_factory->CreateDatagramClientSocket(
++                      DatagramSocket::DEFAULT_BIND, target_network_,
++                      net_log_.net_log(), net_log_.source());
++  }
+   if (quic_context_->params()->enable_socket_recv_optimization)
+     socket_->EnableRecvOptimization();
+   socket_->UseNonBlockingIO();
+ 
++  // CAMOUWOLF: behind a proxy, the one of its addresses that answered.
+   IPEndPoint server_address =
+-      resolve_host_request_->GetAddressResults().front();
++      proxy_address_.address().empty()
++          ? resolve_host_request_->GetAddressResults().front()
++          : proxy_address_;
+   visitor_->OnBeforeConnect(server_address);
+   return socket_->ConnectAsync(
+       server_address, base::BindOnce(&DedicatedWebTransportHttp3Client::DoLoop,
+@@ -830,8 +882,11 @@
+   session_ = nullptr;
+   packet_reader_ = nullptr;
+ 
++  // CAMOUWOLF: behind a proxy, the one of its addresses that answered.
+   IPEndPoint server_address =
+-      resolve_host_request_->GetAddressResults().front();
++      proxy_address_.address().empty()
++          ? resolve_host_request_->GetAddressResults().front()
++          : proxy_address_;
+   quic::QuicConnectionId connection_id =
+       quic::QuicUtils::CreateRandomConnectionId(
+           quic_context_->random_generator());
+@@ -844,6 +899,14 @@
+       connection_id_generator_);
+   connection_ = connection.get();
+   connection->SetMaxPacketLength(quic_context_->params()->max_packet_length);
++  if (!proxy_address_.address().empty()) {
++    // CAMOUWOLF: as Socks5Job::OnAssociated does.
++    connection->sent_packet_manager().SetInitialRtt(
++        quic::QuicTime::Delta::FromMicroseconds(
++            (base::Milliseconds(quic::kInitialRttMs) + proxy_round_trip_)
++                .InMicroseconds()),
++        /*trusted=*/false);
++  }
+ 
+   // Configure initial stream limits before constructing `session_` so that
+   // `QuicSession` adds `kHttp3StaticUnidirectionalStreamCount` for HTTP/3

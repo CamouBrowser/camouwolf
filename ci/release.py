@@ -36,16 +36,21 @@ Commands (each prints `key=value` lines and writes them to $GITHUB_OUTPUT):
     python3 -m ci.release browser-plan
     python3 -m ci.release lib-plan --channel prerelease [--browser-tag TAG] [--browser-built]
     python3 -m ci.release stamp --py-version 0.1.0.dev1 --npm-version 0.1.0-dev.1 [--browser-tag TAG]
+    python3 -m ci.release pe-extract --zip Z --dir D  # a Windows package's .exe/.dll files, to sign
+    python3 -m ci.release pe-replace --zip Z --dir D  # put the signed files back in the package
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import re
 import sys
 import tomllib
 import urllib.error
+import zipfile
 from pathlib import Path
 from typing import Dict, Iterable, List, NamedTuple, Optional, Sequence, Tuple
 
@@ -270,6 +275,32 @@ def _emit(values: Dict[str, str]) -> None:
         set_output(key, value)
 
 
+def browser_interface(root: Path = REPO_ROOT) -> int:
+    """The browser interface this tree builds (browser/INTERFACE)."""
+    lines = (root / "browser" / "INTERFACE").read_text(encoding="utf-8").splitlines()
+    values = [line.strip() for line in lines if line.strip() and not line.strip().startswith("#")]
+    if len(values) != 1 or not values[0].isdigit():
+        raise ValueError("browser/INTERFACE must hold one integer")
+    return int(values[0])
+
+
+def manifest(tag: str, commit: str, root: Path = REPO_ROOT) -> Dict[str, object]:
+    """What every browser release carries as its manifest.json asset: the
+    launchers read `interface` at install, and a release without one is
+    interface 1, which leaves out every key a newer build reads."""
+    return {"schema": 1, "tag": tag, "commit": commit, "interface": browser_interface(root)}
+
+
+def cmd_manifest(args: argparse.Namespace) -> int:
+    print(json.dumps(manifest(args.tag, args.commit), indent=2))
+    return 0
+
+
+def cmd_interface(_: argparse.Namespace) -> int:
+    print(browser_interface())
+    return 0
+
+
 def cmd_check(_: argparse.Namespace) -> int:
     found = problems()
     for problem in found:
@@ -340,11 +371,56 @@ def cmd_stamp(args: argparse.Namespace) -> int:
     return 0
 
 
+def pe_entries(z: zipfile.ZipFile) -> List[zipfile.ZipInfo]:
+    """The executables and libraries in a Windows package: what Authenticode signs."""
+    return [i for i in z.infolist() if not i.is_dir() and i.filename.lower().endswith((".exe", ".dll"))]
+
+
+def cmd_pe_extract(args: argparse.Namespace) -> int:
+    with zipfile.ZipFile(args.zip) as z:
+        entries = pe_entries(z)
+        if not entries:
+            raise SystemExit(f"{args.zip} holds no .exe or .dll: not a Windows package")
+        for info in entries:
+            # extract() rewrites an unsafe name, and pe-replace reads by the original one.
+            if z.extract(info, args.dir) != os.path.normpath(os.path.join(args.dir, info.filename)):
+                raise SystemExit(f"{args.zip} holds an unsafe path: {info.filename}")
+    print(f"extracted {len(entries)} files to sign from {args.zip}")
+    return 0
+
+
+def cmd_pe_replace(args: argparse.Namespace) -> int:
+    """Rewrite the package with the signed files, every entry under its original ZipInfo.
+
+    The ZipInfo carries each entry's Unix mode, name, timestamp and
+    compression, so only the signed bytes change. The .sha256 beside the
+    package is rewritten to match.
+    """
+    src = Path(args.zip)
+    tmp = src.with_name(src.name + ".signing")
+    with zipfile.ZipFile(src) as zin, zipfile.ZipFile(tmp, "w") as zout:
+        signed = {i.filename for i in pe_entries(zin)}
+        for info in zin.infolist():
+            data = (Path(args.dir) / info.filename).read_bytes() if info.filename in signed else zin.read(info)
+            zout.writestr(info, data)
+    tmp.replace(src)
+    with src.open("rb") as f:
+        digest = hashlib.file_digest(f, "sha256").hexdigest()
+    src.with_name(src.name + ".sha256").write_bytes(f"{digest}  {src.name}\n".encode())
+    print(f"replaced {len(signed)} signed files in {src}")
+    return 0
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("check").set_defaults(fn=cmd_check)
     sub.add_parser("browser-plan").set_defaults(fn=cmd_browser_plan)
+    sub.add_parser("interface").set_defaults(fn=cmd_interface)
+    manifest_parser = sub.add_parser("manifest")
+    manifest_parser.add_argument("--tag", required=True)
+    manifest_parser.add_argument("--commit", required=True)
+    manifest_parser.set_defaults(fn=cmd_manifest)
     plan = sub.add_parser("lib-plan")
     plan.add_argument("--channel", choices=["prerelease", "stable"], required=True)
     plan.add_argument("--browser-tag", help="the browser release the wrapper will pin (default: upstream.sh's)")
@@ -355,6 +431,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     stamp_parser.add_argument("--npm-version", required=True)
     stamp_parser.add_argument("--browser-tag", help="the browser release to pin (default: upstream.sh's)")
     stamp_parser.set_defaults(fn=cmd_stamp)
+    for name, fn in (("pe-extract", cmd_pe_extract), ("pe-replace", cmd_pe_replace)):
+        pe = sub.add_parser(name)
+        pe.add_argument("--zip", required=True)
+        pe.add_argument("--dir", required=True)
+        pe.set_defaults(fn=fn)
     args = parser.parse_args(argv)
     return args.fn(args)
 

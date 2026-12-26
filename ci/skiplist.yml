@@ -15,6 +15,10 @@
 # `test` one node id (parametrized ids included by prefix), `pattern` is a
 # substring match, used sparingly.
 #
+# `checked_by` is for a test whose outcome depends on timing, so that it can pass
+# without the reason being untrue. It names the test of ours that checks the
+# reason instead, and the audit leaves the entry to it.
+#
 # Where these entries were observed: against the Chromium 152 build the patch
 # series was ported from, through this tree's launcher. The audit has to be
 # re-run on the first 158 build; an entry that passes there goes.
@@ -68,3 +72,41 @@ skip:
     reason: >-
       Loads a page that calls window.open() on load, with no user gesture; the
       popup blocker is on, so no popup arrives.
+
+  # --- driven input has a device's shape ---------------------------------------
+  #
+  # The browser gives each driven event the shape the claimed OS's device gives
+  # it, as Camoucat does (ci/tribal-rules.yml,
+  # driven-input-is-shaped-by-the-browser): inserted text is pasted, a shifted
+  # character holds Shift, and a wheel call is one notch. Upstream asserts the
+  # raw events Playwright sends, and that moves reach the page one by one.
+  - test: tests/async/test_keyboard.py::test_should_only_emit_input_event
+    reason: >-
+      Asserts keyboard.insert_text("hello world") fires one `input` event and
+      no key events, which no person's input does; the paste shortcut's keys
+      come with it.
+  - test: tests/async/test_keyboard.py::test_should_send_a_character_with_send_character
+    reason: >-
+      Asserts insert_text("a") still inserts after the page cancels every
+      keydown. A paste shortcut whose keydown is cancelled pastes nothing, in
+      stock Chrome as here.
+  - test: tests/async/test_keyboard.py::test_should_send_proper_codes_while_typing
+    reason: >-
+      Asserts type("!") dispatches the character alone with shiftKey false
+      throughout. Typing "!" on a US layout takes Shift, so Shift goes down
+      before it and up after it, and the character's events carry shiftKey.
+  - test: tests/async/test_keyboard.py::test_should_press_plus
+    reason: >-
+      The same Shift, reached through keyboard.press("+") rather than type().
+  - test: tests/async/test_input.py::test_wheel_should_work
+    reason: >-
+      Asserts mouse.wheel(0, 100) arrives as one precise wheel event of deltaY
+      100. A mouse wheel cannot produce that: stock Chromium on Linux gets
+      deltaY 120 a notch, and each 100 px of the call is a notch (0038).
+  - test: tests/async/test_click.py::test_click_with_tweened_mouse_movement
+    reason: >-
+      Asserts click(steps=5) gives the page five mousemove events. Moves go out
+      as a 125 Hz mouse's, 8 ms apart, and Chromium dispatches one mousemove a
+      frame (0064), so two steps that share a frame reach the page as one, as a
+      real mouse's do; how many share one depends on frame timing.
+    checked_by: tests/playwright/test_input_events.py::test_a_tweened_click_passes_every_step_and_lands_on_its_target
