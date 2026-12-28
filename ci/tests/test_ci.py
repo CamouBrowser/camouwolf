@@ -954,7 +954,7 @@ def test_the_font_pin_check_outlasts_a_busy_github(monkeypatch):
     ([{"context": "release-check", "state": "success"}], True),
 ])
 def test_a_stable_release_was_a_prerelease_that_passed(monkeypatch, statuses, ok):
-    monkeypatch.setattr(release, "http_json", lambda url: {"statuses": statuses} if url.endswith("/commits/abc/status") else None)
+    monkeypatch.setattr(release, "http_json", lambda url: {"statuses": statuses} if url.endswith("/commits/abc/status?per_page=100") else None)
     if ok:
         assert release.main(["check-stable", "--commit", "abc"]) == 0
     else:

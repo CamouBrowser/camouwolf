@@ -318,7 +318,7 @@ def release_checked(sha: str) -> bool:
 
     They run on the published prerelease and report as a commit status. No status yet is not a pass.
     """
-    statuses = (http_json(f"https://api.github.com/repos/{REPO}/commits/{sha}/status") or {}).get("statuses", [])
+    statuses = (http_json(f"https://api.github.com/repos/{REPO}/commits/{sha}/status?per_page=100") or {}).get("statuses", [])
     return any(s["context"] == RELEASE_CHECK and s["state"] == "success" for s in statuses)
 
 
