@@ -310,6 +310,25 @@ def cmd_check(_: argparse.Namespace) -> int:
     return 1 if found else 0
 
 
+RELEASE_CHECK = "release-check"
+
+
+def release_checked(sha: str) -> bool:
+    """Our release checks passed on the prerelease cut from exactly this commit.
+
+    They run on the published prerelease and report as a commit status. No status yet is not a pass.
+    """
+    statuses = (http_json(f"https://api.github.com/repos/{REPO}/commits/{sha}/status") or {}).get("statuses", [])
+    return any(s["context"] == RELEASE_CHECK and s["state"] == "success" for s in statuses)
+
+
+def cmd_check_stable(args: argparse.Namespace) -> int:
+    if not release_checked(args.commit):
+        raise SystemExit(f"'{RELEASE_CHECK}' has not passed on {args.commit[:10]}: publish it as a prerelease first, "
+                         "and release it as stable once that prerelease has passed")
+    return 0
+
+
 def cmd_browser_plan(_: argparse.Namespace) -> int:
     up = read_upstream_sh()
     _emit({
@@ -421,6 +440,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     manifest_parser.add_argument("--tag", required=True)
     manifest_parser.add_argument("--commit", required=True)
     manifest_parser.set_defaults(fn=cmd_manifest)
+    stable = sub.add_parser("check-stable")
+    stable.add_argument("--commit", required=True)
+    stable.set_defaults(fn=cmd_check_stable)
     plan = sub.add_parser("lib-plan")
     plan.add_argument("--channel", choices=["prerelease", "stable"], required=True)
     plan.add_argument("--browser-tag", help="the browser release the wrapper will pin (default: upstream.sh's)")
