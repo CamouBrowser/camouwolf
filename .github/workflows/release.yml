@@ -8,7 +8,9 @@ name: Release
 #                          ignores it without --pre) and X.Y.Z-dev.N on npm
 #                          under the `dev` dist-tag.
 #   channel = stable       the checked-in X.Y.Z goes to PyPI and to npm
-#                          `latest`. Refused if either registry already has it.
+#                          `latest`. Refused if either registry already has it,
+#                          or if the prerelease cut from the same commit has not
+#                          passed our release checks (commit status `release-check`).
 #
 # The run starts by calling tests.yml on the dispatched commit, which builds
 # Linux x86_64 and runs every browser suite against it; that tested archive is
@@ -116,6 +118,9 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
       - run: python3 -m pip install -q -r ci/requirements.txt
       - run: python3 -m ci.release check
+      - name: A stable release was a prerelease that passed
+        if: inputs.channel == 'stable'
+        run: python3 -m ci.release check-stable --commit "$GITHUB_SHA"
       - name: Targets
         id: targets
         run: |

@@ -222,6 +222,10 @@ GitHub release then carries every archive, and both wrappers go out under one
 version from `ci.release lib-plan`: `X.Y.Z.devN` / `X.Y.Z-dev.N` for a
 prerelease, `X.Y.Z` for a stable release.
 
+A stable release starts as a prerelease of the same commit. Our release checks
+run on the published prerelease and report as the commit status `release-check`;
+`channel=stable` refuses a commit without a successful one.
+
 Both registries use trusted publishing; no token is stored. Before the first
 release, register the publisher once on each:
 
