@@ -751,7 +751,9 @@ def run_profile(playwright: Any, binary: Path, server: Server, os_name: str, ind
     profile: Dict[str, Any] = {"name": name, "os": os_name, "variant": variant, "context_variant": context_variant,
                                "results": {}}
     try:
-        options = launcher_options(binary, os_name=os_name, headless=headless, **json.loads(json.dumps(variant)))
+        # An identity on the host's own OS shows the host's GPU unless asked; the claims are what is tested.
+        options = launcher_options(binary, os_name=os_name, headless=headless, rendering="spoofed",
+                                   **json.loads(json.dumps(variant)))
         claimed = claimed_config(options)
     except Exception as exc:  # noqa: BLE001
         profile["results"] = {"Launch": {"launcherOptions": check(False, f"{type(exc).__name__}: {exc}")}}

@@ -26,7 +26,7 @@
     "LICENSE"
   ],
   "dependencies": {
-    "camoucore": "0.11.0"
+    "camoucore": "0.11.1"
   },
   "peerDependencies": {
     "playwright-core": "<1.63"
