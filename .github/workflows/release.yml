@@ -305,10 +305,12 @@ jobs:
   # ---------------------------------------------------------------------------
   build-library:
     # Built and checked once, before anything is published; the publish jobs
-    # upload exactly these files.
-    needs: plan
+    # upload exactly these files. After the browser it pins is published,
+    # because the pin holds the sha256 of its files.
+    needs: [plan, publish-browser]
     if: >-
       !cancelled() && needs.plan.result == 'success' && inputs.library
+      && (needs.publish-browser.result == 'success' || (needs.publish-browser.result == 'skipped' && !inputs.browser))
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -324,6 +326,7 @@ jobs:
 
       - name: Stamp the versions and the browser pin
         env:
+          GITHUB_TOKEN: ${{ github.token }} # reads the browser release's digests
           PY_VERSION: ${{ needs.plan.outputs.py_version }}
           NPM_VERSION: ${{ needs.plan.outputs.npm_version }}
           TAG: ${{ needs.plan.outputs.browser_tag }}
