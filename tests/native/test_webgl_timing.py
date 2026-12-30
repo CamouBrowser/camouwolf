@@ -46,7 +46,7 @@ def _cost(launch_options: dict) -> dict:
 
 
 def test_a_claimed_value_takes_the_hosts_round_trip(binary: Path) -> None:
-    claimed = options(binary, args=ACCELERATED)
+    claimed = options(binary, args=ACCELERATED, rendering="spoofed")
     assert "webGl:renderer" in "".join(v for k, v in claimed["env"].items() if k.startswith("CAMOU_CONFIG_"))
     stock = {**claimed, "env": {k: v for k, v in claimed["env"].items() if not k.startswith("CAMOU_CONFIG_")}}
     claimed_cost, stock_cost = _cost(claimed), _cost(stock)

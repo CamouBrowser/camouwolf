@@ -655,7 +655,7 @@ moving the caret), and Playwright only sends those commands when it runs on
 macOS. Porting Blink's compiled macOS table alone would make a `MacIntel`
 identity's keys neither Linux's nor macOS's, so it waits for the Cocoa table to
 come with it. The launcher refuses macOS identities on a Linux host unless
-`allow_os_mismatch` is set.
+`i_know_what_im_doing` is set.
 
 ### `BarcodeDetector` on macOS
 
