@@ -54,7 +54,7 @@ import zipfile
 from pathlib import Path
 from typing import Dict, Iterable, List, NamedTuple, Optional, Sequence, Tuple
 
-from ._util import REPO_ROOT, http_json, read_upstream_sh, run, set_output
+from ._util import REPO_ROOT, gh_headers, http_json, read_upstream_sh, run, set_output
 from .driver import driver_ref
 
 PYPROJECT = REPO_ROOT / "pyproject.toml"
@@ -211,7 +211,20 @@ def wrapper_blocker(root: Path = REPO_ROOT, published=driver_published) -> Optio
     return None
 
 
-def pin_json(browser_tag: str) -> str:
+def release_sha256(browser_tag: str, repo: str = REPO) -> Dict[str, str]:
+    """The sha256 of each browser archive of a release, by file name. The launcher checks its download
+    against these, because GitHub's own digest changes with a file that is replaced later."""
+    release = http_json(f"https://api.github.com/repos/{repo}/releases/tags/{browser_tag}",
+                        headers=gh_headers())
+    sums = {a["name"]: (a.get("digest") or "").removeprefix("sha256:")
+            for a in release["assets"] if a["name"].endswith(".zip")}
+    if not sums or not all(re.fullmatch("[0-9a-f]{64}", s) for s in sums.values()):
+        raise ValueError(f"{repo} {browser_tag}: GitHub names no sha256 for every browser archive "
+                         f"({', '.join(sorted(sums)) or 'it has none'})")
+    return dict(sorted(sums.items()))
+
+
+def pin_json(browser_tag: str, sha256: Dict[str, str]) -> str:
     """camouwolf_pin/browser-pin.json for `browser_tag`, as camoucore.camouwolf.browser_pin reads it."""
     m = _BROWSER_TAG.match(browser_tag)
     if not m:
@@ -222,6 +235,7 @@ def pin_json(browser_tag: str) -> str:
         "repo_name": "Official",
         "version": m["version"],
         "build": m["build"],
+        "sha256": sha256,
     }, indent=2) + "\n"
 
 
@@ -363,7 +377,8 @@ def cmd_lib_plan(args: argparse.Namespace) -> int:
     return 0
 
 
-def stamp(py_version: str, npm_version: str, browser_tag: str, root: Path = REPO_ROOT) -> None:
+def stamp(py_version: str, npm_version: str, browser_tag: str, sha256: Dict[str, str],
+          root: Path = REPO_ROOT) -> None:
     """Write the planned versions and the browser pin into the wrapper the packages are built from.
 
     The launcher's own version (LIBRARY_VERSION) is camoucore's; the wrapper's
@@ -378,13 +393,15 @@ def stamp(py_version: str, npm_version: str, browser_tag: str, root: Path = REPO
         if count != 1:
             raise SystemExit(f"{rel} has no version to stamp")
         path.write_text(new, encoding="utf-8")
-    pin = pin_json(browser_tag)
+    pin = pin_json(browser_tag, sha256)
     for rel in PIN_PATHS:
         (root / rel).write_text(pin, encoding="utf-8")
 
 
 def cmd_stamp(args: argparse.Namespace) -> int:
-    stamp(args.py_version, args.npm_version, args.browser_tag or browser_tag(read_upstream_sh()))
+    # Without --browser-tag this is tests.yml's trial build, whose browser may not be released yet.
+    sha256 = release_sha256(args.browser_tag) if args.browser_tag else {}
+    stamp(args.py_version, args.npm_version, args.browser_tag or browser_tag(read_upstream_sh()), sha256)
     run(["git", "diff", "--stat", "--", "pyproject.toml", f"{NPM_DIR}/package.json", *PIN_PATHS],
         cwd=REPO_ROOT, tee=True)
     return 0

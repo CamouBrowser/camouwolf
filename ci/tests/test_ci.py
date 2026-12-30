@@ -474,19 +474,34 @@ def _wrapper_tree(root: Path, py_pin: str = "==0.6.4", npm_pin: str = "0.6.4") -
 
 def test_stamp_writes_both_packages_and_both_pins(tmp_path: Path) -> None:
     root = _wrapper_tree(tmp_path)
-    release.stamp("0.1.0.dev3", "0.1.0-dev.3", "v158.0.8127.36-alpha.2", root)
+    release.stamp("0.1.0.dev3", "0.1.0-dev.3", "v158.0.8127.36-alpha.2", {"a.zip": "a" * 64}, root)
     assert 'version = "0.1.0.dev3"' in (root / "pyproject.toml").read_text()
     assert json.loads((root / "npm" / "package.json").read_text())["version"] == "0.1.0-dev.3"
     pins = {(root / rel).read_text() for rel in release.PIN_PATHS}
     assert len(pins) == 1
     assert json.loads(pins.pop()) == {"tag": "v158.0.8127.36-alpha.2", "repo": "CamouBrowser/camouwolf",
-                                      "repo_name": "Official", "version": "158.0.8127.36", "build": "alpha.2"}
+                                      "repo_name": "Official", "version": "158.0.8127.36", "build": "alpha.2",
+                                      "sha256": {"a.zip": "a" * 64}}
     assert release.driver_version(root) == "0.6.4"
+
+
+def test_the_pin_holds_the_sha256_of_every_browser_archive(monkeypatch):
+    def assets(*digests):
+        found = [{"name": f"b-{i}.zip", "digest": d} for i, d in enumerate(digests)]
+        monkeypatch.setattr(release, "http_json", lambda *a, **k: {"assets": [{"name": "manifest.json"}, *found]})
+
+    assets("sha256:" + "a" * 64, "sha256:" + "b" * 64)
+    assert release.release_sha256("v1.0-beta.1", "o/r") == {"b-0.zip": "a" * 64, "b-1.zip": "b" * 64}
+    # A package without one could not be installed, so it is not released.
+    for digests in ((), ("sha256:" + "a" * 64, None)):
+        assets(*digests)
+        with pytest.raises(ValueError, match="no sha256"):
+            release.release_sha256("v1.0-beta.1", "o/r")
 
 
 def test_a_stable_browser_tag_pins_its_numeric_build() -> None:
     tag = release.browser_tag({"version": "158.0.8127.36", "release": "1"})
-    assert json.loads(release.pin_json(tag))["build"] == "1"
+    assert json.loads(release.pin_json(tag, {}))["build"] == "1"
 
 
 def test_the_camoucore_pins_are_one_exact_version(tmp_path: Path) -> None:
