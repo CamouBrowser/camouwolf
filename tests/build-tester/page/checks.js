@@ -535,7 +535,19 @@ const buildTester = (() => {
       const match = /rgba?\((\d+), (\d+), (\d+)/.exec(getComputedStyle(swatch).color);
       out.systemColors[keyword] = match ? (Number(match[1]) << 16) | (Number(match[2]) << 8) | Number(match[3]) : null;
     }
+    // What a style sheet or a theme only one OS has leaves in the computed style.
+    swatch.style.color = "";
+    swatch.style.colorScheme = "dark";
+    swatch.style.color = "Highlight";
+    out.themeStyles = { darkHighlight: getComputedStyle(swatch).color };
     swatch.remove();
+    const range = Object.assign(document.createElement("input"), { type: "range" });
+    const select = document.createElement("select");
+    document.body.append(range, select);
+    out.themeStyles.rangeColor = getComputedStyle(range).color;
+    out.themeStyles.selectBackground = getComputedStyle(select).backgroundColor;
+    range.remove();
+    select.remove();
     return out;
   }
 

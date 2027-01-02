@@ -476,6 +476,10 @@ def compare(claimed: Dict[str, Any], served: Optional[List[str]], os_name: str, 
         bad = [f"{k}: claimed {v:#08x}, saw {probe['systemColors'].get(k)}" for k, v in claimed["systemColors"].items()
                if probe["systemColors"].get(k) != v]
         c["systemColors"] = check(not bad, "; ".join(bad[:8]))
+    if os_name == "windows":
+        # Read off Chrome on Windows 11. Linux has a style sheet and a Highlight of its own (0020).
+        want = {"darkHighlight": "rgb(25, 103, 210)", "rangeColor": "rgb(16, 16, 16)", "selectBackground": "rgb(255, 255, 255)"}
+        c["windowsThemeStyles"] = check(probe["themeStyles"] == want, f"expected {want}, saw {probe['themeStyles']}")
     if "webGpu:preferredCanvasFormat" in claimed:
         c["webgpuCanvasFormat"] = same(claimed, "webGpu:preferredCanvasFormat", got.get("preferredCanvasFormat"))
     if "media:platformDecoders" in claimed:
