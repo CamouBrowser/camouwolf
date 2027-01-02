@@ -435,6 +435,13 @@ the tell: `ActiveText` comes back as exactly `rgb(255,0,0)`. Measured on a real
 Windows 11 Chrome it is `rgb(0,102,204)`, `Highlight` is `rgb(0,120,215)`,
 `GrayText` is `rgb(109,109,109)` — none of which this build produces unspoofed.
 
+Two more things follow the claimed platform. Linux alone blends `Highlight` with
+white, so a dark page read `rgba(0,65,198,0.8)` where Windows has
+`rgb(25,103,210)`. And `linux.css` is a style sheet only Linux has
+(`layout_theme_linux.cc`): it gives a `select` the background `ButtonFace` and a
+range input the color `rgb(157,150,142)`, where Windows has `Field` and
+`rgb(16,16,16)`. A Windows identity does without both.
+
 The launcher supplies the palette only where the host cannot produce it, so
 linux→linux and macos→macos keep the real host palette.
 

@@ -45,3 +45,40 @@ diff --git a/third_party/blink/renderer/core/layout/layout_theme.cc b/third_part
    if (theme_info.color_provider && !WebTestSupport::IsRunningWebTest()) {
      return SystemColorFromColorProvider(css_value_id, theme_info);
    }
+@@ -872,6 +902,12 @@
+     const ui::ColorProvider* color_provider) const {
+   SkColor system_highlight_color =
+       color_provider->GetColor(ui::kColorCssSystemHighlight);
++  // CAMOUWOLF: LayoutThemeWin takes the color as it is; this base class, which
++  // Linux has, makes it translucent. The light scheme's comes from the
++  // launcher's palette above, so this is the dark one: rgb(25, 103, 210).
++  if (base::CamouwolfConfig::Get().GetString("navigator.platform") == "Win32") {
++    return Color::FromSkColor(system_highlight_color);
++  }
+   return Color::FromSkColor(system_highlight_color).BlendWithWhite();
+ }
+ 
+diff --git a/third_party/blink/renderer/core/layout/layout_theme_linux.cc b/third_party/blink/renderer/core/layout/layout_theme_linux.cc
+--- a/third_party/blink/renderer/core/layout/layout_theme_linux.cc
++++ b/third_party/blink/renderer/core/layout/layout_theme_linux.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "third_party/blink/renderer/core/layout/layout_theme_linux.h"
+ 
++#include "base/camouwolf_config.h"  // CAMOUWOLF
+ #include "third_party/blink/public/resources/grit/blink_resources.h"
+ #include "third_party/blink/renderer/core/html/forms/html_select_element.h"
+ #include "third_party/blink/renderer/platform/data_resource_helper.h"
+@@ -20,6 +21,12 @@
+ }
+ 
+ String LayoutThemeLinux::ExtraDefaultStyleSheet() {
++  // CAMOUWOLF: linux.css is a style sheet only Linux has. A page reads it from
++  // the computed style: a select's background is ButtonFace, not Field, and the
++  // color of a range input is rgb(157, 150, 142), not rgb(16, 16, 16).
++  if (base::CamouwolfConfig::Get().GetString("navigator.platform") == "Win32") {
++    return LayoutThemeDefault::ExtraDefaultStyleSheet();
++  }
+   String stylesheet = StrCat(
+       {LayoutThemeDefault::ExtraDefaultStyleSheet(),
+        UncompressResourceAsASCIIString(IDR_UASTYLE_THEME_CHROMIUM_LINUX_CSS)});
