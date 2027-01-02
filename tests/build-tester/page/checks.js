@@ -281,6 +281,14 @@ const buildTester = (() => {
         .map((key) => `${key}: top ${JSON.stringify(top[key])}, iframe ${JSON.stringify(frame[key])}`);
       return ok(bad.length === 0, bad.join("; "));
     });
+    lies.detachedTouchPointsAreStock = attempt(() => {
+      // A removed frame's navigator has no window either: stock reads 0, also on a touchscreen machine.
+      const holder = document.createElement("iframe");
+      document.body.appendChild(holder);
+      const detached = holder.contentWindow.navigator;
+      holder.remove();
+      return ok(detached.maxTouchPoints === 0, `maxTouchPoints ${detached.maxTouchPoints}`);
+    });
     lies.detachedScreenIsStock = attempt(() => {
       // A detached frame's Screen has no window: stock reads 0 (24 for the depths, false for isExtended).
       const holder = document.createElement("iframe");

@@ -528,7 +528,8 @@ from `navigator.maxTouchPoints`, and the pointer with it, as the identity's
 devices rather than the host's: a mouse, and a touchscreen beside it when the
 identity claims touch points. A touch identity matches `(any-pointer: coarse)`
 and keeps `(pointer: fine)` and `(hover: hover)`, as on a touch laptop; a
-touchless one matches only the mouse. `ontouchstart` is left off: desktop
+touchless one matches only the mouse. The navigator of a removed frame answers 0,
+as Chrome's does on any machine. `ontouchstart` is left off: desktop
 Chrome does not expose the touch event handlers even with a touchscreen (touch
 event feature detection defaults to disabled outside Android and iOS).
 
